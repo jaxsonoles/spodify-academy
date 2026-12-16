@@ -63,7 +63,7 @@ interface Question {                                // as sent to the player (no
 interface Job {
   id: number; kind: "quiz" | "import" | "sync";
   status: "queued" | "running" | "done" | "failed";
-  stage: string;                                    // "transcript" | "reading" | "writing" | "saving" | ...
+  stage: string;                                    // "fetching" | "transcript" | "reading" | "writing" | "saving" | ...
   progress: number;                                 // 0–100
   message: string;                                  // human readable, e.g. "Found YouTube captions (41,203 words)"
   episode_id: number | null; quiz_id: number | null;
@@ -176,9 +176,10 @@ interface Job {
     attempt_id: number; quiz_id: number; score_pct: number; correct: number; total: number;
     grade: string;
     by_tier: Record<Tier, { correct: number; total: number }>;
-    missed: { question_id: number; prompt: string; answer_text: string; explanation: string; timestamp_s: number | null }[];
+    missed: { question_id: number; prompt: string; answer_text: string; explanation: string; timestamp_s: number | null; repeat_score: number | null }[];
+    repeat_fixed: number;             // count of misses answered correctly on the end-of-session re-ask
     overconfident: number;            // high-confidence misses (prioritised in review)
-    next_review_at: string | null;
+    next_review_at: string | null;    // earliest future due time among this attempt's questions
     subject: Subject | null;          // updated grade
     streak_days: number;
   }

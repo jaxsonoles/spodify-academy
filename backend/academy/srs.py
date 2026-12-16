@@ -149,15 +149,23 @@ def _still_spreadable(counts: Counter, taking) -> bool:
                 sum(1 for v in rest.values() if v == top) == 1)
 
 
-def next_due_at(conn: sqlite3.Connection, question_ids: list[int] | None = None) -> str | None:
-    """Earliest due time among active cards (optionally only these questions)."""
+def next_due_at(
+    conn: sqlite3.Connection,
+    question_ids: list[int] | None = None,
+    *,
+    after: datetime | None = None,
+) -> str | None:
+    """Earliest due time among active cards (optionally only these questions, and only strictly after `after`)."""
     sql = f"SELECT MIN(c.due_at) FROM cards c WHERE {ACTIVE}"
     params: list = []
+    if after is not None:
+        sql += " AND c.due_at > ?"
+        params.append(now_iso(after))
     if question_ids is not None:
         if not question_ids:
             return None
         sql += f" AND c.question_id IN ({','.join('?' * len(question_ids))})"
-        params = list(question_ids)
+        params.extend(question_ids)
     return conn.execute(sql, params).fetchone()[0]
 
 

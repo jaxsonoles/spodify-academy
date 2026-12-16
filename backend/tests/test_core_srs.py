@@ -118,3 +118,17 @@ def test_interleave_looks_ahead_to_avoid_a_forced_pair():
     order = srs.interleave(["a1", "b1", "a2", "b2", "c1", "c2"], key=lambda x: x[0])
     assert order == ["a1", "b1", "a2", "c1", "b2", "c2"]
     assert srs.interleave(["a1", "a2", "a3", "b1", "b2"], key=lambda x: x[0]) == ["a1", "b1", "a2", "b2", "a3"]
+
+
+def test_next_due_at_after_filters_out_past_cards(fresh_db):
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    with tx() as conn:
+        q1 = _seed_question(conn, 1)
+        q2 = _seed_question(conn, 1)
+        srs.record_review(conn, q1, 1, 2, now)
+        srs.record_review(conn, q2, 1, 2, now)
+        conn.execute("UPDATE cards SET due_at = '2026-05-01T00:00:00Z' WHERE question_id = ?", (q1,))
+        conn.execute("UPDATE cards SET due_at = '2026-06-10T00:00:00Z' WHERE question_id = ?", (q2,))
+        assert srs.next_due_at(conn, [q1, q2]) == "2026-05-01T00:00:00Z"
+        assert srs.next_due_at(conn, [q1, q2], after=now) == "2026-06-10T00:00:00Z"
+        assert srs.next_due_at(conn, [q1], after=now) is None

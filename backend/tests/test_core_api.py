@@ -245,6 +245,7 @@ def test_full_learning_flow(app_env):
 
     assert c.delete(f"/api/episodes/{episode['id']}").json() == {"ok": True}
     assert c.get(f"/api/episodes/{episode['id']}").status_code == 404
+    assert c.get(f"/api/subjects/{moved['subject']['id']}").status_code == 404  # empty subject pruned
     assert c.get("/api/review/summary").json()["due_count"] == 0
 
 
@@ -300,7 +301,14 @@ def test_reasks_only_first_answer_counts(app_env):
     result = c.post(f"/api/attempts/{aid}/finish").json()
     assert result["correct"] == 1 and result["total"] == 4      # mcq1 only; mcq2 unanswered, short 0
     assert result["overconfident"] == 1
-    assert {m["question_id"] for m in result["missed"]} == {mcqs[0]["id"], mcqs[2]["id"], short["id"]}
+    assert result["repeat_fixed"] == 2
+    by_qid = {m["question_id"]: m for m in result["missed"]}
+    assert set(by_qid) == {mcqs[0]["id"], mcqs[2]["id"], short["id"]}
+    assert by_qid[mcqs[0]["id"]]["repeat_score"] == 1.0
+    assert by_qid[short["id"]]["repeat_score"] == 1.0
+    assert by_qid[mcqs[2]["id"]]["repeat_score"] is None
+    fetched = c.get(f"/api/attempts/{aid}").json()
+    assert fetched["repeat_fixed"] == 2 and fetched["missed"] == result["missed"]
     stats = c.get("/api/stats").json()
     assert stats["total_answers"] == 3 and stats["calibration"][2]["n"] == 1
     # After finishing, a late re-ask still answers (practice) but never reopens the score.
@@ -673,6 +681,48 @@ def test_reminder_rules(app_env, monkeypatch):
 
     set_setting("reminder_enabled", False)
     assert not scheduler.maybe_send_reminder(day + timedelta(days=14, hours=20))
+
+
+def test_attempt_next_review_at_returns_only_future_due_times(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    mcqs = [q for q in qs if q["type"] == "mcq"]
+    _answer(c, aid, mcqs[0], right=True)
+    _answer(c, aid, mcqs[1], right=True)
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z' WHERE question_id = ?", (mcqs[0]["id"],))
+        conn.execute("UPDATE cards SET due_at = '2099-05-01T00:00:00Z' WHERE question_id = ?", (mcqs[1]["id"],))
+    res = c.post(f"/api/attempts/{aid}/finish").json()
+    assert res["next_review_at"] == "2099-05-01T00:00:00Z"
+    assert c.get(f"/api/attempts/{aid}").json()["next_review_at"] == "2099-05-01T00:00:00Z"
+
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
+    assert c.get(f"/api/attempts/{aid}").json()["next_review_at"] is None
+
+
+def test_deleting_last_episode_removes_empty_subject_only(app_env):
+    c = app_env.client
+    subj_a = c.post("/api/subjects", json={"name": "Physics"}).json()
+    subj_b = c.post("/api/subjects", json={"name": "Empty Keep"}).json()
+    with tx() as conn:
+        e1 = conn.execute(
+            "INSERT INTO episodes(source, title, subject_id, created_at, updated_at) "
+            "VALUES ('youtube', 'Ep 1', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            (subj_a["id"],),
+        ).lastrowid
+        e2 = conn.execute(
+            "INSERT INTO episodes(source, title, subject_id, created_at, updated_at) "
+            "VALUES ('youtube', 'Ep 2', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            (subj_a["id"],),
+        ).lastrowid
+    assert c.delete(f"/api/episodes/{e1}").json() == {"ok": True}
+    assert c.get(f"/api/subjects/{subj_a['id']}").status_code == 200  # still has e2
+    assert c.delete(f"/api/episodes/{e2}").json() == {"ok": True}
+    assert c.get(f"/api/subjects/{subj_a['id']}").status_code == 404  # now empty → deleted
+    assert c.get(f"/api/subjects/{subj_b['id']}").status_code == 200  # unrelated subject kept
 
 
 def test_spa_static_serving(app_env, tmp_path, monkeypatch):

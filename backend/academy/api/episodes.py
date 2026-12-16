@@ -64,12 +64,19 @@ def patch_episode(episode_id: int, body: EpisodePatch) -> dict:
 @router.delete("/episodes/{episode_id}")
 def delete_episode(episode_id: int) -> dict:
     with tx() as conn:
-        library.get_episode(conn, episode_id)
+        ep = library.get_episode(conn, episode_id)
+        subject_id = ep["subject_id"]
         conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
         # Review sessions don't belong to an episode, so the cascade can't reach them;
         # drop the ones this deletion left empty.
         conn.execute("DELETE FROM quizzes WHERE kind = 'review' "
                      "AND NOT EXISTS (SELECT 1 FROM quiz_items i WHERE i.quiz_id = quizzes.id)")
+        if subject_id is not None:
+            conn.execute(
+                "DELETE FROM subjects WHERE id = ? "
+                "AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.subject_id = subjects.id)",
+                (subject_id,),
+            )
     return {"ok": True}
 
 

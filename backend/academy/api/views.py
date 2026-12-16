@@ -198,8 +198,14 @@ def attempt_result(conn: sqlite3.Connection, attempt_id: int) -> dict:
         by_tier[q["tier"]]["correct"] += score
         by_tier[q["tier"]]["total"] += 1
         if score < 1:
-            missed.append({"question_id": qid, "prompt": q["prompt"], "answer_text": q["answer_text"],
-                           "explanation": q["explanation"], "timestamp_s": q["timestamp_s"]})
+            missed.append({
+                "question_id": qid,
+                "prompt": q["prompt"],
+                "answer_text": q["answer_text"],
+                "explanation": q["explanation"],
+                "timestamp_s": q["timestamp_s"],
+                "repeat_score": a["repeat_score"] if a is not None else None,
+            })
 
     quiz = conn.execute("SELECT q.episode_id, e.subject_id FROM quizzes q LEFT JOIN episodes e ON e.id = q.episode_id "
                         "WHERE q.id = ?", (attempt["quiz_id"],)).fetchone()
@@ -212,8 +218,9 @@ def attempt_result(conn: sqlite3.Connection, attempt_id: int) -> dict:
         "grade": grades.letter(score_pct),
         "by_tier": by_tier,
         "missed": missed,
+        "repeat_fixed": sum(1 for m in missed if m["repeat_score"] is not None and m["repeat_score"] >= 1),
         "overconfident": sum(1 for a in answers.values() if a["score"] == 0 and a["confidence"] == 3),
-        "next_review_at": srs.next_due_at(conn, qids),
+        "next_review_at": srs.next_due_at(conn, qids, after=datetime.now(UTC)),
         "subject": grades.subject(conn, quiz["subject_id"]) if quiz and quiz["subject_id"] else None,
         "streak_days": grades.streak(conn)["current"],
     }
