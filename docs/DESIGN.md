@@ -6,7 +6,9 @@ We borrow Spotify's visual grammar, never its logo or wordmark. The app name is
 **Spodify Academy** (short name **Academy**).
 
 Primary target: iPhone Safari as an installed PWA (390×844). Secondary: desktop
-web at 1440×900. Screenshots of every screen live in `docs/screenshots/dev/`
+web at 1440×900. Screenshots of every screen with real data live in
+`docs/screenshots/` (`npm run screenshots:live`, plus `overview.png` for the
+README); mock-mode shots of every state live in `docs/screenshots/dev/`
 (`npm run screenshots`, see below).
 
 ## Stack
@@ -158,4 +160,6 @@ npm run dev:mock     # same, with the fake API
 npm run build        # tsc --noEmit + vite build → frontend/dist (served by the backend)
 npm run icons        # re-render PWA PNG icons
 BASE=http://127.0.0.1:5173 npm run screenshots   # needs a running dev:mock server
+npm run screenshots:live   # real data from the live app on :8980 → docs/screenshots/
+                           # (starts one attempt and answers one MCQ + one short answer)
 ```
