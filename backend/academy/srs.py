@@ -1,34 +1,44 @@
-"""Spaced repetition: every question is an FSRS card (py-fsrs, target retention 0.9).
+"""Spaced repetition: every question is an FSRS card (py-fsrs). See docs/LEARNING_SCIENCE.md §4.1.
 
 Choices worth knowing:
-- No intra-day learning steps. Cards are born in an episode quiz and reviewed
-  in a daily session, so the first interval should be in days, not minutes.
-  Lapses keep FSRS's short relearning step so a miss comes back soon.
-- Answers map to ratings with confidence: a lucky, unsure correct answer is
-  "Hard", a confident one "Easy". A miss is always "Again".
-- Review order puts high-confidence misses first (hypercorrection: confidently
-  wrong answers are the ones most worth fixing), then the most overdue, and
-  interleaves episodes so consecutive questions differ in source.
+- desired_retention 0.9, intervals capped at 365 days.
+- No same-day learning or relearning steps. Cards are born in an episode quiz
+  and reviewed in daily sessions, so every interval is in days. Same-day
+  practice of a miss is the end-of-session re-ask, which never touches FSRS
+  (only the first answer to a question in an attempt is a review).
+- Answers map to ratings with confidence. A miss is always "Again"; a half
+  answer or a correct guess is "Hard" (a passing grade, but a weak memory).
+  "Easy" only for a fully correct, confident free-recall answer: recognising
+  the right MCQ choice is easier than producing it.
+- Review order: lowest current retrievability first (most likely forgotten),
+  interleaving episodes so consecutive questions differ in source.
+- Suspended cards ("don't ask me this again") are never due.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from datetime import UTC, datetime
 
 from fsrs import Card, Rating, Scheduler
 
 from .db import now_iso
 
-_scheduler = Scheduler(desired_retention=0.9, learning_steps=())
+_scheduler = Scheduler(desired_retention=0.9, learning_steps=(), relearning_steps=(), maximum_interval=365)
+
+# SQL condition for "this card takes part in review" (alias c = cards).
+ACTIVE = "c.last_review_at IS NOT NULL AND c.suspended = 0"
 
 
-def rating_for(score: float, confidence: int) -> Rating:
+def rating_for(score: float, confidence: int, qtype: str = "mcq") -> Rating:
     if score <= 0:
         return Rating.Again
-    if score < 1:
+    if score < 1 or confidence <= 1:
         return Rating.Hard
-    return {1: Rating.Hard, 2: Rating.Good, 3: Rating.Easy}.get(confidence, Rating.Good)
+    if confidence >= 3 and qtype == "short":
+        return Rating.Easy
+    return Rating.Good
 
 
 def new_card(question_id: int, now: datetime | None = None) -> Card:
@@ -44,14 +54,15 @@ def create_card(conn: sqlite3.Connection, question_id: int, now: datetime | None
 
 
 def record_review(
-    conn: sqlite3.Connection, question_id: int, score: float, confidence: int, now: datetime | None = None
+    conn: sqlite3.Connection, question_id: int, score: float, confidence: int, now: datetime | None = None,
+    *, qtype: str = "mcq",
 ) -> str:
     """Apply one answer to the question's card. Returns the new due time (ISO)."""
     now = now or datetime.now(UTC)
     row = conn.execute("SELECT card, reps, lapses FROM cards WHERE question_id = ?", (question_id,)).fetchone()
     card = Card.from_json(row["card"]) if row else new_card(question_id, now)
     was_learned = row is not None and row["reps"] > 0
-    rating = rating_for(score, confidence)
+    rating = rating_for(score, confidence, qtype)
     card, _ = _scheduler.review_card(card, rating, now)
     due = now_iso(card.due)
     lapse = 1 if rating == Rating.Again and was_learned else 0
@@ -79,55 +90,79 @@ def mean_retention(card_jsons: list[str], now: datetime | None = None) -> float 
     return round(100 * sum(retrievability(c, now) for c in card_jsons) / len(card_jsons), 1)
 
 
+def set_suspended(conn: sqlite3.Connection, question_id: int, suspended: bool) -> None:
+    create_card(conn, question_id)
+    conn.execute("UPDATE cards SET suspended = ? WHERE question_id = ?", (int(suspended), question_id))
+
+
 def due_question_ids(
     conn: sqlite3.Connection, *, limit: int, subject_id: int | None = None, now: datetime | None = None
 ) -> list[int]:
-    """Due, already-reviewed cards in session order (see module docstring)."""
+    """Due, already-reviewed, unsuspended cards in session order (see module docstring)."""
+    now = now or datetime.now(UTC)
     sql = (
-        "SELECT c.question_id, c.due_at, c.last_score, c.last_confidence, q.episode_id "
+        "SELECT c.question_id, c.card, c.due_at, q.episode_id "
         "FROM cards c JOIN questions q ON q.id = c.question_id JOIN episodes e ON e.id = q.episode_id "
-        "WHERE c.last_review_at IS NOT NULL AND c.due_at <= ?"
+        f"WHERE {ACTIVE} AND c.due_at <= ?"
     )
     params: list = [now_iso(now)]
     if subject_id is not None:
         sql += " AND e.subject_id = ?"
         params.append(subject_id)
     rows = conn.execute(sql, params).fetchall()
-
-    def priority(r: sqlite3.Row) -> tuple:
-        overconfident_miss = r["last_score"] == 0 and r["last_confidence"] == 3
-        return (0 if overconfident_miss else 1, r["due_at"])
-
-    chosen = sorted(rows, key=priority)[:limit]
-    return [r["question_id"] for r in interleave(chosen, key=lambda r: r["episode_id"])]
+    # Most likely forgotten first; ties (same retrievability) by how overdue.
+    ranked = sorted(rows, key=lambda r: (retrievability(r["card"], now), r["due_at"], r["question_id"]))
+    return [r["question_id"] for r in interleave(ranked[:limit], key=lambda r: r["episode_id"])]
 
 
 def interleave(items: list, key) -> list:
     """Keep the given priority order, but never put two items with the same key
-    next to each other while another key is still available."""
+    next to each other when some order avoids it. Greedy by priority, skipping
+    a pick that would force a same-key pair later on."""
     remaining = list(items)
+    counts = Counter(key(it) for it in remaining)
     out: list = []
     while remaining:
         last = key(out[-1]) if out else None
-        idx = next((i for i, it in enumerate(remaining) if key(it) != last), 0)
-        out.append(remaining.pop(idx))
+        candidates = [i for i, it in enumerate(remaining) if key(it) != last]
+        idx = next((i for i in candidates if _still_spreadable(counts, key(remaining[i]))),
+                   candidates[0] if candidates else 0)
+        item = remaining.pop(idx)
+        counts[key(item)] -= 1
+        out.append(item)
     return out
 
 
+def _still_spreadable(counts: Counter, taking) -> bool:
+    """After taking one `taking`, can the rest still be ordered with no equal neighbours
+    (given that the next item must differ from `taking`)?"""
+    rest = Counter(counts)
+    rest[taking] -= 1
+    n = sum(rest.values())
+    if not n:
+        return True
+    top = max(rest.values())
+    if top > (n + 1) // 2:
+        return False
+    # With an odd count the most frequent key must come next, so it can't be `taking`.
+    return not (n % 2 and top == (n + 1) // 2 and rest[taking] == top and
+                sum(1 for v in rest.values() if v == top) == 1)
+
+
 def next_due_at(conn: sqlite3.Connection, question_ids: list[int] | None = None) -> str | None:
-    """Earliest due time among reviewed cards (optionally only these questions)."""
-    sql = "SELECT MIN(due_at) FROM cards WHERE last_review_at IS NOT NULL"
+    """Earliest due time among active cards (optionally only these questions)."""
+    sql = f"SELECT MIN(c.due_at) FROM cards c WHERE {ACTIVE}"
     params: list = []
     if question_ids is not None:
         if not question_ids:
             return None
-        sql += f" AND question_id IN ({','.join('?' * len(question_ids))})"
+        sql += f" AND c.question_id IN ({','.join('?' * len(question_ids))})"
         params = list(question_ids)
     return conn.execute(sql, params).fetchone()[0]
 
 
 def due_count(conn: sqlite3.Connection, now: datetime | None = None) -> int:
     return conn.execute(
-        "SELECT COUNT(*) FROM cards WHERE last_review_at IS NOT NULL AND due_at <= ?", (now_iso(now),)
+        f"SELECT COUNT(*) FROM cards c WHERE {ACTIVE} AND c.due_at <= ?", (now_iso(now),)
     ).fetchone()[0]
 

@@ -88,6 +88,9 @@ class AnswerRequest(BaseModel):
 
 @router.post("/attempts/{attempt_id}/answer")
 def answer(attempt_id: int, body: AnswerRequest) -> dict:
+    """Grade an answer. The first answer to a question in an attempt is the one that
+    counts (score + FSRS). A second call is an end-of-session re-ask: it gets feedback
+    and is stored beside the first, but changes nothing (`repeat: true`)."""
     with tx() as conn:
         attempt = get_attempt(conn, attempt_id)
         if body.question_id not in loads(attempt["question_ids"], []):
@@ -95,52 +98,93 @@ def answer(attempt_id: int, body: AnswerRequest) -> dict:
         q = questions_by_id(conn, [body.question_id]).get(body.question_id)
         if q is None:
             raise NotFound("That question no longer exists (its episode was deleted).")
-        existing = conn.execute("SELECT score FROM answers WHERE attempt_id = ? AND question_id = ?",
+        score = _grade(q, body.response)
+        existing = conn.execute("SELECT id FROM answers WHERE attempt_id = ? AND question_id = ?",
                                 (attempt_id, body.question_id)).fetchone()
-        if existing:  # a resubmit (double tap, retry): same feedback, no second review
-            return feedback(q, existing["score"])
+        if existing:
+            conn.execute("UPDATE answers SET repeat_response = ?, repeat_score = ?, repeat_at = ? WHERE id = ?",
+                         (str(body.response), score, now_iso(), existing["id"]))
+            return {**feedback(q, score), "repeat": True}
         if attempt["finished_at"]:
             raise HTTPException(409, "This attempt is already finished.")
-
-        if q["type"] == "mcq":
-            try:
-                choice = int(body.response)
-            except ValueError:
-                raise HTTPException(400, "Multiple-choice answers are a choice index (0–3).") from None
-            score: float | None = 1.0 if choice == q["answer_index"] else 0.0
-        else:
-            score = None  # awaits /self-grade
         conn.execute(
             "INSERT INTO answers(attempt_id, question_id, response, score, confidence, time_ms, answered_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (attempt_id, q["id"], str(body.response), score, body.confidence, body.time_ms, now_iso()),
         )
         if score is not None:
-            srs.record_review(conn, q["id"], score, body.confidence)
-        return feedback(q, score)
+            srs.record_review(conn, q["id"], score, body.confidence, qtype=q["type"])
+        return {**feedback(q, score), "repeat": False}
+
+
+def _grade(q, response: str | int) -> float | None:
+    """MCQ → 1 or 0; short answers → None until self-graded."""
+    if q["type"] != "mcq":
+        return None
+    try:
+        choice = int(response)
+    except ValueError:
+        raise HTTPException(400, "Multiple-choice answers are a choice index (0–3).") from None
+    return 1.0 if choice == q["answer_index"] else 0.0
 
 
 class SelfGradeRequest(BaseModel):
     question_id: int
-    score: Literal[0, 0.5, 1]
+    score: Literal[0, 0.5, 1] | None = None
+    key_points_hit: list[int] | None = None   # indexes into key_points; the server derives the score
+
+
+def score_from_key_points(hit: list[int], n_points: int) -> float:
+    """All key points → 1, at least half → 0.5, else 0."""
+    n_hit = len({i for i in hit if 0 <= i < n_points})
+    if n_hit == n_points:
+        return 1.0
+    return 0.5 if 2 * n_hit >= n_points else 0.0
 
 
 @router.post("/attempts/{attempt_id}/self-grade")
 def self_grade(attempt_id: int, body: SelfGradeRequest) -> dict:
+    """Grade a short answer. `key_points_hit` wins over `score` when the question has
+    key points. Grading a re-ask (`repeat: true`) is stored for the record only."""
     with tx() as conn:
         get_attempt(conn, attempt_id)
         row = conn.execute(
-            "SELECT a.score, a.confidence, q.type FROM answers a JOIN questions q ON q.id = a.question_id "
-            "WHERE a.attempt_id = ? AND a.question_id = ?", (attempt_id, body.question_id),
+            "SELECT a.id, a.score, a.confidence, a.repeat_at, q.type, q.key_points FROM answers a "
+            "JOIN questions q ON q.id = a.question_id WHERE a.attempt_id = ? AND a.question_id = ?",
+            (attempt_id, body.question_id),
         ).fetchone()
         if row is None:
             raise HTTPException(400, "Answer the question before grading it.")
         if row["type"] != "short":
             raise HTTPException(400, "Only short answers are self-graded.")
-        conn.execute("UPDATE answers SET score = ? WHERE attempt_id = ? AND question_id = ?",
-                     (float(body.score), attempt_id, body.question_id))
+        points = loads(row["key_points"], [])
+        if body.key_points_hit is not None and points:
+            score = score_from_key_points(body.key_points_hit, len(points))
+        elif body.score is not None:
+            score = float(body.score)
+        else:
+            raise HTTPException(400, "Send key_points_hit (or a score).")
+
+        if row["repeat_at"]:
+            conn.execute("UPDATE answers SET repeat_score = ? WHERE id = ?", (score, row["id"]))
+            return {"ok": True, "score": score, "repeat": True}
+        conn.execute("UPDATE answers SET score = ? WHERE id = ?", (score, row["id"]))
         if row["score"] is None:  # first grade schedules the card; a correction only fixes the score
-            srs.record_review(conn, body.question_id, float(body.score), row["confidence"])
+            srs.record_review(conn, body.question_id, score, row["confidence"], qtype="short")
+    return {"ok": True, "score": score}
+
+
+class SuspendRequest(BaseModel):
+    suspended: bool = True
+
+
+@router.post("/cards/{question_id}/suspend")
+def suspend_card(question_id: int, body: SuspendRequest) -> dict:
+    """"Don't ask me this again": a suspended card never comes up in review."""
+    with tx() as conn:
+        if not conn.execute("SELECT 1 FROM questions WHERE id = ?", (question_id,)).fetchone():
+            raise NotFound(f"Question {question_id} not found.")
+        srs.set_suspended(conn, question_id, body.suspended)
     return {"ok": True}
 
 

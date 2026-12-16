@@ -8,6 +8,7 @@ favours), and duplicates of earlier questions are removed.
 
 from __future__ import annotations
 
+import bisect
 import random
 import re
 from dataclasses import dataclass, field
@@ -37,18 +38,25 @@ class GeneratedQuiz:
 
 
 def question_count(duration_s: int | None, word_count: int, override: int | None = None) -> int:
-    """clamp(round(minutes / 8) + 6, 10, 30), unless the user asked for a number."""
+    """clamp(round(minutes / 8) + 6, 10, 25), unless the user asked for a number."""
     if override:
         return max(3, min(int(override), 50))
     minutes = duration_s / 60 if duration_s else word_count / 150  # ~150 spoken words per minute
-    return max(10, min(round(minutes / 8) + 6, 30))
+    return max(10, min(round(minutes / 8) + 6, 25))
 
 
 def mix(total: int) -> dict[str, int]:
-    """Target tier (35/40/25) and type (70/30) counts for `total` questions."""
-    core, deep = round(total * 0.35), round(total * 0.25)
-    mcq = round(total * 0.7)
+    """Target tier (35/35/30 core/detail/deep) and type (60/40 mcq/short) counts for `total` questions."""
+    core, deep = round(total * 0.35), round(total * 0.30)
+    mcq = round(total * 0.6)
     return {"total": total, "core": core, "detail": total - core - deep, "deep": deep, "mcq": mcq, "short": total - mcq}
+
+
+def heard_segments(segments: list[dict], resume_s: int | None) -> list[dict]:
+    """The part of the transcript the listener has heard: everything before `resume_s`."""
+    if not resume_s:
+        return segments
+    return [s for s in segments if float(s["start"]) < resume_s]
 
 
 def format_transcript(
@@ -105,8 +113,10 @@ def generate_quiz(
     n_questions: int,
     focus: str | None = None,
     avoid_prompts: list[str] | None = None,
+    heard_until_s: int | None = None,
     timeout_s: int = 900,
 ) -> GeneratedQuiz:
+    """`heard_until_s`: the listener stopped there; `segments` must already be cut to it."""
     transcript, sampled = format_transcript(segments)
     prompt = build_prompt(
         transcript=transcript,
@@ -122,13 +132,15 @@ def generate_quiz(
         counts=mix(n_questions),
         focus=focus,
         avoid_prompts=avoid_prompts or [],
+        heard_until_s=heard_until_s,
     )
     raw = provider.generate_json(SYSTEM_PROMPT, prompt, QUIZ_SCHEMA, timeout_s=timeout_s)
-    return validate_output(raw, avoid_prompts=avoid_prompts or [])
+    return validate_output(raw, avoid_prompts=avoid_prompts or [], segments=segments)
 
 
 def validate_output(
-    raw: dict[str, Any], *, avoid_prompts: list[str] = (), rng: random.Random | None = None
+    raw: dict[str, Any], *, avoid_prompts: list[str] = (), rng: random.Random | None = None,
+    segments: list[dict] | None = None,
 ) -> GeneratedQuiz:
     rng = rng or random.Random()
     if not isinstance(raw, dict):
@@ -143,6 +155,12 @@ def validate_output(
             questions.append(clean)
     if not questions:
         raise QuizGenError("The AI's quiz had no usable questions. Try generating again.")
+    if segments:
+        index = _WordIndex(segments)
+        for q in questions:
+            found = index.locate(q["quote"], q["timestamp_s"]) if q["quote"] else None
+            if found is not None:
+                q["timestamp_s"] = found
 
     subject = _text((raw.get("subject") or {}).get("name"))[:40] or "General Studies"
     topics = _unique_strings(raw.get("topics"), limit=10, max_len=60)
@@ -215,8 +233,13 @@ def _pairs(items: Any, a: str, b: str) -> list[dict[str, str]]:
     ]
 
 
+_EMPHASIS = re.compile(r"(\*\*|\*|__)(?=\S)(.+?)(?<=\S)\1")
+
+
 def _text(value: Any) -> str:
-    return " ".join(value.split()) if isinstance(value, str) else ""
+    """Whitespace-normalised plain text; markdown emphasis (*x*, **x**, __x__) is unwrapped,
+    since the player shows text as-is."""
+    return _EMPHASIS.sub(r"\2", " ".join(value.split())) if isinstance(value, str) else ""
 
 
 def _unique_strings(values: Any, *, limit: int, max_len: int) -> list[str]:
@@ -232,6 +255,49 @@ def _timestamp(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         return None
     return int(value)
+
+
+class _WordIndex:
+    """Finds where a quote occurs in the transcript, to pin `timestamp_s` to the
+    segment that actually contains it (the model only sees ~30 s markers)."""
+
+    def __init__(self, segments: list[dict]):
+        self.words: list[str] = []
+        self.starts: list[float] = []
+        for seg in segments:
+            for w in _words(seg.get("text") or ""):
+                self.words.append(w)
+                self.starts.append(float(seg["start"]))
+        self.text = " " + " ".join(self.words) + " "
+        # character offset of each word in self.text → word index
+        self.offsets: list[int] = []
+        pos = 1
+        for w in self.words:
+            self.offsets.append(pos)
+            pos += len(w) + 1
+
+    def locate(self, quote: str, hint_s: int | None = None) -> int | None:
+        """Start (s) of the segment where the quote begins, or None if it isn't in the
+        transcript. A phrase said more than once resolves to the occurrence nearest `hint_s`."""
+        q = _words(quote)
+        if len(q) < 4:
+            return None
+        # Try the opening words first, then later windows (models sometimes tweak the start).
+        size = min(6, len(q))
+        for begin in range(0, len(q) - size + 1, 2):
+            needle = " " + " ".join(q[begin:begin + size]) + " "
+            hits, at = [], self.text.find(needle)
+            while at != -1:
+                i = bisect.bisect_left(self.offsets, at + 1) - begin  # word where the quote starts
+                hits.append(int(self.starts[max(0, min(i, len(self.starts) - 1))]))
+                at = self.text.find(needle, at + 1)
+            if hits:
+                return min(hits, key=lambda t: abs(t - hint_s)) if hint_s is not None else hits[0]
+        return None
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower().replace("’", "'").replace("'", ""))
 
 
 def _norm(prompt: str) -> str:

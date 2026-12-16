@@ -24,7 +24,7 @@ def home() -> dict:
         streak = grades.streak(conn)
         due_by_episode = dict(conn.execute(
             "SELECT q.episode_id, COUNT(*) FROM cards c JOIN questions q ON q.id = c.question_id "
-            "WHERE c.last_review_at IS NOT NULL AND c.due_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now') "
+            f"WHERE {srs.ACTIVE} AND c.due_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now') "
             "GROUP BY q.episode_id"
         ).fetchall())
         quizzed = episode_summaries(conn, QUIZZED)

@@ -4,7 +4,7 @@ request handlers can read and write concurrently.
 `get_setting` / `set_setting` are the shared key-value store (JSON values) used
 by every module — keep their signatures stable.
 
-Schema lives in `schema.sql` (version 1). Later changes go in `MIGRATIONS`,
+Schema lives in `schema.sql` (version 1, never edited). Later changes go in `MIGRATIONS`,
 keyed by the `user_version` they produce, so an existing database is upgraded
 in place at startup.
 """
@@ -23,7 +23,16 @@ from .config import settings
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 # user_version -> SQL that upgrades (user_version - 1) to it. Version 1 is schema.sql.
-MIGRATIONS: dict[int, str] = {}
+MIGRATIONS: dict[int, str] = {
+    # Suspended cards ("don't ask me this again") and end-of-session re-asks, which
+    # are stored beside the first answer so they never touch the score or FSRS.
+    2: """
+        ALTER TABLE cards ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE answers ADD COLUMN repeat_response TEXT;
+        ALTER TABLE answers ADD COLUMN repeat_score REAL;
+        ALTER TABLE answers ADD COLUMN repeat_at TEXT;
+    """,
+}
 
 
 def connect() -> sqlite3.Connection:

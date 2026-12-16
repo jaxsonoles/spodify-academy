@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -61,8 +62,17 @@ def video_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
+def js_runtimes() -> dict[str, dict]:
+    """yt-dlp needs a JavaScript runtime (plus the yt-dlp-ejs package) to solve
+    YouTube's player challenges; without one, audio downloads fail with HTTP 403.
+    It only looks for deno by default, so offer node too."""
+    found = {name: {} for name in ("deno", "node") if shutil.which(name)}
+    return found or {"deno": {}}
+
+
 def _ydl_opts(**extra: Any) -> dict[str, Any]:
     opts: dict[str, Any] = {
+        "js_runtimes": js_runtimes(),
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
@@ -89,7 +99,7 @@ def _extract(url: str, **opts: Any) -> dict:
                 raise YouTubeError("YouTube returned no data")
             return info
         except DownloadError as e:
-            msg = str(e).removeprefix("ERROR: ").strip()
+            msg = re.sub(r"^\[youtube\] [\w-]+: ", "", str(e).removeprefix("ERROR: ").strip())
             # Permanent conditions: don't retry.
             if any(k in msg.lower() for k in ("private video", "unavailable", "removed", "members-only", "age")):
                 raise YouTubeError(f"YouTube: {msg}") from e

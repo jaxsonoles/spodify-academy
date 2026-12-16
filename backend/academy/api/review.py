@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from .. import grades, srs
 from ..db import now_iso, tx
+from ..prefs import pref
 from .quizzes import create_attempt
 from .views import questions_out
 
@@ -26,7 +27,7 @@ def summary() -> dict:
 
 
 class SessionRequest(BaseModel):
-    limit: int = Field(default=20, ge=1, le=200)
+    limit: int | None = Field(default=None, ge=1, le=200)   # default: the daily goal
     subject_id: int | None = None
 
 
@@ -34,7 +35,8 @@ class SessionRequest(BaseModel):
 def start_session(body: SessionRequest | None = None) -> dict:
     body = body or SessionRequest()
     with tx() as conn:
-        qids = srs.due_question_ids(conn, limit=body.limit, subject_id=body.subject_id)
+        limit = body.limit or pref("daily_goal")
+        qids = srs.due_question_ids(conn, limit=limit, subject_id=body.subject_id)
         if not qids:
             raise HTTPException(404, "Nothing is due for review right now.")
         quiz_id = conn.execute(

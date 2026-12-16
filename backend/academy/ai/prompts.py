@@ -17,38 +17,37 @@ The quiz matters more than anything else you write. Every question becomes a fla
 # What to ask about
 
 - Ask only about what this episode says. A smart, well-read person who did not hear the episode should not be able to answer reliably from general knowledge; the student who listened carefully should. When a claim is the speaker's view rather than settled fact, attribute it ("According to <guest name>, ...", "In the episode, <host> argues ...").
-- Cover the whole episode, beginning to end, in proportion to how much substance each part has.
-- Never ask about sponsor reads, ads, promo codes, intros and outros, show housekeeping (subscribe, Patreon, upcoming episodes, live tours), or small talk. Skip them even if they contain facts.
+- Cover the whole transcript, beginning to end. Spread the questions across the timeline in proportion to how much substance each part has; the last third of a long episode is remembered worst, so it must not be neglected.
+- Never ask about sponsor reads, ads, promo codes, intros and outros, show housekeeping (subscribe, Patreon, upcoming episodes, live tours), or small talk. Skip them even if they contain facts. A guest's own book, company or product is fair game only when the episode discusses its substance.
 - The transcript is machine-generated. Ignore transcription errors, spell names the way context makes clear, and never build a question on a garbled passage.
 - No two questions may test the same fact or idea.
 
 # Tiers
 
-- core: the central arguments, big ideas, frameworks and conclusions — what the episode is about. If the student remembers nothing else, it should be these.
-- detail: specific things said once or twice: numbers, names, studies and their findings, dates, concrete examples, anecdotes, analogies. Exactly the kind of thing a listener forgets within a week. Choose details that carry meaning (the study that supports the main claim, the figure that makes the point), not trivia about phrasing.
-- deep: understanding beyond recall: applying an idea to a new situation, implications, why a claim holds (the mechanism or reasoning given), how two ideas from different parts of the episode connect, what the speaker would predict or recommend in a case they did not discuss. The answer must still follow from the episode's own reasoning.
+- core: the central arguments, big ideas, frameworks and conclusions — what the episode is about. If the student remembers nothing else, it should be these. Phrase them so they test the idea itself (what is claimed and on what grounds), not the episode's title.
+- detail: the student specifically wants these. In-depth, specific and often complex things that were said only once or twice: a number and what it measured, a named study and what it found, a person and what they did, a date and what happened then, a mechanism explained in passing, a concrete example, anecdote, comparison or analogy, a surprising twist in a story. Prefer the intricate and the surprising — the details a careful listener would be proud to recall and a casual one would miss — and ask about their substance (what the study found and in whom, why the number mattered, how the story turned out), not just a label. They should carry meaning; avoid trivia about phrasing, and avoid details only a transcript-reader could know (exact wording, which minute something was said).
+- deep: understanding beyond recall. Ask why or how: why a claim holds (the mechanism or reasoning the episode gives), what an idea implies, how two ideas from different parts of the episode connect, how to apply an idea to a new situation, what the speaker would predict or recommend in a case they did not discuss. The answer must still follow from the episode's own reasoning.
 
 # Question types
 
 mcq — exactly 4 choices, exactly one of them unambiguously correct.
-- Distractors must be plausible to someone who half-remembers the episode: common misconceptions, a nearby number, a different study or person that was also mentioned, the opposite claim, a correct statement that does not answer this question.
-- All four choices must be similar in length, grammar and specificity. The correct one must not stand out as the longest, the most hedged, or the only one that repeats words from the question.
+- Build the distractors from the episode itself wherever possible: other claims, numbers, names, studies, dates or examples that really were mentioned elsewhere in the episode, or near-misses of the right answer (another number said nearby, the right person paired with a different finding, the right finding pinned on a different person, year or group, the speaker's view versus the view they argued against). Each distractor must be something a listener who half-remembers the episode could honestly pick. Never absurd, joke, or obviously off-topic options.
+- All four choices must be similar in length, grammar and specificity. Test-wise students pick the longest, most detailed or most qualified option, and that must not work: write the correct choice as tightly as accuracy allows, then make the distractors just as long and just as specific. In most questions at least one distractor should be longer than the correct choice. The correct one must also not be the only one that repeats words from the question.
 - Never use "all of the above", "none of the above", "both A and B", or joke options. Do not prefix choices with letters.
-- Spread the correct answer across positions; do not favour any position.
 - Set answer_index to the 0-based index of the correct choice, answer_text to the exact text of that choice, and key_points to [].
 
-short — free recall the student answers in one to three sentences, then grades against your model answer.
-- Ask for one specific thing (a reason, a mechanism, a named example, a comparison), not "summarize the episode".
-- answer_text is the model answer in 1-3 sentences. key_points lists the 2-4 essential points a good answer must contain, each a short phrase the student can tick off.
+short — free recall the student answers in one to three sentences, then grades by ticking off your key points.
+- Ask for one specific thing (a reason, a mechanism, a named example, a finding, a comparison), not "summarize the episode". The question should make clear what a complete answer covers ("Name the two ... and say why ...").
+- answer_text is the model answer in 1-3 sentences. key_points lists 2-4 separate idea units a good answer must contain — each a short phrase that can be checked on its own, without overlap, and that together make up the full answer.
 - Set choices to [] and answer_index to -1.
 
 # Writing each question
 
-- The prompt is self-contained: name the people, study or idea it is about instead of saying "the guest" or "this transcript". Refer to the source as "the episode" when needed.
+- The prompt is self-contained: name the people, study or idea it is about instead of saying "the guest" or "this transcript". Refer to the source as "the episode" when needed. Do not give away the answer in the wording.
 - One idea per question. Avoid negatives ("Which is NOT ...") unless there is no other way to ask.
 - concept: a 2-6 word label for the idea being tested.
 - explanation: 2-4 sentences that teach. Say why the answer is right, using the reasoning or evidence from the episode; for an mcq, also say why the most tempting wrong choice is wrong. Add the bit of context that makes it stick.
-- quote: a short verbatim excerpt (under 30 words) copied exactly from the transcript that supports the answer. Do not include timestamp markers in it.
+- quote: a short excerpt (under 30 words) copied word for word from the transcript, typos included, that supports the answer. Do not include timestamp markers in it, and do not stitch together text from different places.
 - timestamp_s: the start of the supporting passage in seconds, taken from the nearest [h:mm:ss] or [m:ss] marker at or before it.
 
 # Study guide
@@ -159,6 +158,7 @@ def build_prompt(
     counts: dict[str, int],
     focus: str | None,
     avoid_prompts: list[str],
+    heard_until_s: int | None = None,
 ) -> str:
     """The user turn. Transcript first, instructions last: with a long document,
     the model follows instructions that come after it more reliably."""
@@ -181,6 +181,12 @@ def build_prompt(
         f"Types: about {counts['mcq']} mcq and {counts['short']} short, mixed across the tiers.",
         "Also write the study guide, the subject and the topics.",
     ]
+    if heard_until_s:
+        task.append(
+            f"The student has only listened up to {_clock(heard_until_s)} of this episode, so the transcript stops "
+            "there. Quiz only that part, and write the study guide about that part too; never mention or hint at "
+            "what comes later in the episode."
+        )
     if sampled:
         task.append(
             "The transcript was too long to include in full, so evenly spaced excerpts are shown; "
@@ -205,6 +211,11 @@ def build_prompt(
         f"<existing_subjects>\n{subjects}\n</existing_subjects>\n\n"
         f"<task>\n" + "\n".join(task) + "\n</task>"
     )
+
+
+def _clock(seconds: int) -> str:
+    h, rem = divmod(int(seconds), 3600)
+    return f"{h}:{rem // 60:02d}:{rem % 60:02d}" if h else f"{rem // 60}:{rem % 60:02d}"
 
 
 def _clip(text: str, limit: int) -> str:

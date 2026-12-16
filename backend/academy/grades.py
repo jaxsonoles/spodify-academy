@@ -88,7 +88,7 @@ def subjects(conn: sqlite3.Connection, subject_id: int | None = None) -> list[di
     due: dict[int, int] = defaultdict(int)
     for r in conn.execute(
         "SELECT e.subject_id, c.card, c.due_at FROM cards c JOIN questions q ON q.id = c.question_id "
-        "JOIN episodes e ON e.id = q.episode_id WHERE c.last_review_at IS NOT NULL"
+        f"JOIN episodes e ON e.id = q.episode_id WHERE {srs.ACTIVE}"
     ):
         cards[r["subject_id"]].append(r["card"])
         due[r["subject_id"]] += r["due_at"] <= now_s
@@ -147,11 +147,11 @@ def _answer_days(conn: sqlite3.Connection, tz: ZoneInfo) -> dict[date, int]:
     return days
 
 
-def streak(conn: sqlite3.Connection) -> dict:
+def streak(conn: sqlite3.Connection, now: datetime | None = None) -> dict:
     """{"current", "longest", "studied_today", "done_today"}."""
     tz = user_tz()
     days = _answer_days(conn, tz)
-    t = today(tz)
+    t = now.astimezone(tz).date() if now else today(tz)
     studied_today = t in days
     current, d = 0, t if studied_today else t - timedelta(days=1)
     while d in days:

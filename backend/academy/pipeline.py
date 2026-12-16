@@ -14,11 +14,14 @@ import time
 
 from . import jobs, srs
 from .ai.provider import get_provider
-from .ai.quizgen import GeneratedQuiz, generate_quiz, question_count
-from .db import get_setting, now_iso, tx
+from .ai.quizgen import GeneratedQuiz, generate_quiz, heard_segments, question_count
+from .db import get_setting, now_iso, set_setting, tx
 from .jobs import JobContext, UserError
 from .library import find_or_create_subject, get_episode, load_transcript, save_transcript, subject_names
 from .prefs import pref
+
+# Below this, a half-heard episode has too little to quiz.
+MIN_HEARD_S = 5 * 60
 
 _SOURCE_MESSAGES = {
     "rss": "Found the publisher's transcript ({:,} words)",
@@ -51,14 +54,26 @@ def make_quiz(ctx: JobContext, episode_id: int, *, requested: int | None = None,
         episode = dict(get_episode(conn, episode_id))
         subjects = subject_names(conn)
         avoid = [r["prompt"] for r in conn.execute("SELECT prompt FROM questions WHERE episode_id = ?", (episode_id,))]
-    n = question_count(episode["duration_s"], words, requested or pref("questions_per_quiz"))
+
+    # Half-heard episode: quiz only what was heard (Spotify's resume point).
+    segments, heard_until, duration = transcript["segments"], None, episode["duration_s"]
+    if episode["listened"] == "in_progress" and episode["resume_s"]:
+        heard_until = episode["resume_s"]
+        segments = heard_segments(segments, heard_until)
+        if heard_until < MIN_HEARD_S or not segments:
+            raise UserError(f"You've only heard {heard_until // 60} min of this episode so far — "
+                            "listen a bit further, then make the quiz.")
+        words = sum(len(s["text"].split()) for s in segments)
+        duration = heard_until
+    n = question_count(duration, words, requested or pref("questions_per_quiz"))
     provider = get_provider()
 
     ctx.update(stage="reading", progress=30, message=f"Claude ({provider.model}) is reading {words:,} words…")
     with _Heartbeat(ctx, expected_s=90 + n * 8 + words / 400, n_questions=n):
         generated = generate_quiz(
-            provider, episode=episode, segments=transcript["segments"], transcript_source=transcript["source"],
+            provider, episode=episode, segments=segments, transcript_source=transcript["source"],
             word_count=words, existing_subjects=subjects, n_questions=n, focus=focus, avoid_prompts=avoid,
+            heard_until_s=heard_until,
         )
 
     ctx.update(stage="saving", progress=95, message="Saving your quiz…")
@@ -173,7 +188,8 @@ def start_sync_job() -> dict:
 
 def sync_spotify(ctx: JobContext) -> list[int]:
     """Pull listening history. Returns newly fully-played episode ids — empty on
-    the very first sync, so connecting Spotify doesn't announce 50 old episodes."""
+    the very first sync, so connecting Spotify doesn't announce 50 old episodes —
+    and queues them for the next daily reminder (scheduler.py)."""
     from .library import upsert_spotify_episodes
     from .spotify import listening_history
 
@@ -184,7 +200,17 @@ def sync_spotify(ctx: JobContext) -> list[int]:
         first_sync = conn.execute("SELECT 1 FROM episodes WHERE source = 'spotify' LIMIT 1").fetchone() is None
         added, updated, newly_played = upsert_spotify_episodes(conn, items)
     ctx.update(stage="done", message=f"{added} new episode{'s' * (added != 1)}, {updated} updated")
-    return [] if first_sync else newly_played
+    fresh = [] if first_sync else newly_played
+    remember_fresh_episodes(fresh)
+    return fresh
+
+
+def remember_fresh_episodes(episode_ids: list[int]) -> None:
+    """Queue newly finished episodes (newest first) for the daily reminder."""
+    if not episode_ids:
+        return
+    queued = get_setting("fresh_episode_ids") or []
+    set_setting("fresh_episode_ids", list(dict.fromkeys([*episode_ids, *queued]))[:20])
 
 
 def spotify_connected() -> bool:

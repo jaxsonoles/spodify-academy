@@ -101,11 +101,11 @@ def episode_detail(conn: sqlite3.Connection, episode_id: int) -> dict:
         (episode_id,),
     ).fetchall()
     cards = conn.execute(
-        "SELECT c.card, c.due_at, c.last_review_at FROM cards c JOIN questions q ON q.id = c.question_id "
+        "SELECT c.card, c.due_at, c.last_review_at, c.suspended FROM cards c JOIN questions q ON q.id = c.question_id "
         "WHERE q.episode_id = ?",
         (episode_id,),
     ).fetchall()
-    reviewed = [c for c in cards if c["last_review_at"]]
+    reviewed = [c for c in cards if c["last_review_at"] and not c["suspended"]]
     now = datetime.now(UTC)
     now_s = now_iso(now)
     out.update(

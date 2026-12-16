@@ -34,6 +34,9 @@ from .parse import dedupe_segments, format_timestamp
 log = logging.getLogger(__name__)
 
 CHUNK_S = 20 * 60
+# Speech runs ~150 words/min. Far below this, the audio is music, ambience or silence:
+# not worth quizzing, and not worth transcribing hours of.
+MIN_WORDS_PER_MIN = 15
 SAMPLE_RATE = 16000
 MAX_AUDIO_BYTES = 800_000_000
 _model = None
@@ -106,13 +109,20 @@ def _download_url(url: str, dest: Path, progress: Callable[[str], None]) -> None
 
 def _download_youtube_audio(video_id: str, tmpdir: Path) -> Path:
     from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadError
+
+    from ..youtube import js_runtimes
 
     opts = {
-        "quiet": True, "no_warnings": True, "format": "bestaudio/best", "noplaylist": True,
+        "quiet": True, "no_warnings": True, "noprogress": True, "format": "bestaudio/best", "noplaylist": True,
+        "js_runtimes": js_runtimes(),
         "outtmpl": str(tmpdir / "yt.%(ext)s"), "socket_timeout": 30, "retries": 2,
     }
-    with YoutubeDL(opts) as ydl:
-        ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+    try:
+        with YoutubeDL(opts) as ydl:
+            ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+    except DownloadError as e:
+        raise WhisperUnavailable(f"couldn't download the YouTube audio ({str(e).removeprefix('ERROR: ')[:160]})") from e
     files = [p for p in tmpdir.iterdir() if p.name.startswith("yt.")]
     if not files:
         raise WhisperUnavailable("could not download the YouTube audio")
@@ -129,6 +139,15 @@ def _to_wav(src: Path, dest: Path) -> float:
         raise WhisperUnavailable(f"could not decode the audio ({proc.stderr.strip()[:200]})")
     with wave.open(str(dest)) as w:
         return w.getnframes() / w.getframerate()
+
+
+def _check_speech(segments: list[Segment], seconds: float) -> None:
+    words = sum(len(s.text.split()) for s in segments)
+    minutes = seconds / 60
+    if minutes >= 2 and words < MIN_WORDS_PER_MIN * minutes:
+        raise WhisperUnavailable(
+            f"the audio has almost no speech ({words} words in {minutes:.0f} min) — is it music or ambient sound?"
+        )
 
 
 def transcribe(
@@ -179,9 +198,12 @@ def transcribe(
                         say(f"Transcribing audio locally… {format_timestamp(done)} of {format_timestamp(total_s)} "
                             f"({min(99, int(100 * done / total_s))}%)")
                 offset += len(audio) / SAMPLE_RATE
+                if total_s > offset + 60:  # more to come: give up early on audio without speech
+                    _check_speech(segments, offset)
     segments = dedupe_segments(segments, drop_overlap=False)
     if not segments:
-        raise WhisperUnavailable("local transcription produced no text (is the audio silent or music only?)")
+        raise WhisperUnavailable("no speech in the audio — is it silent or music only?")
+    _check_speech(segments, total_s)
     return segments, {
         "language": language,
         "model": model_name(),

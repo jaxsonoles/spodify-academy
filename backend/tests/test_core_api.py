@@ -167,10 +167,11 @@ def test_full_learning_flow(app_env):
     fb = c.post(f"/api/attempts/{attempt_id}/answer",
                 json={"question_id": mcqs[1]["id"], "response": wrong_choice, "confidence": 3, "time_ms": 3000}).json()
     assert fb["correct"] is False and fb["answer_text"] == "right1"
-    # A resubmit doesn't change the outcome.
-    assert c.post(f"/api/attempts/{attempt_id}/answer",
-                  json={"question_id": mcqs[1]["id"], "response": answer_key(mcqs[1]["id"]), "confidence": 1,
-                        "time_ms": 1}).json()["correct"] is False
+    # The end-of-session re-ask: feedback on the new answer, but the first answer still counts.
+    again = c.post(f"/api/attempts/{attempt_id}/answer",
+                   json={"question_id": mcqs[1]["id"], "response": answer_key(mcqs[1]["id"]), "confidence": 1,
+                         "time_ms": 1}).json()
+    assert again["correct"] is True and again["repeat"] is True
     c.post(f"/api/attempts/{attempt_id}/answer",
            json={"question_id": mcqs[2]["id"], "response": str(answer_key(mcqs[2]["id"])), "confidence": 2,
                  "time_ms": 2000})
@@ -179,7 +180,7 @@ def test_full_learning_flow(app_env):
                       "time_ms": 9000}).json()
     assert fb["correct"] is None and fb["score"] is None and fb["key_points"] == ["blocks receptors"]
     assert c.post(f"/api/attempts/{attempt_id}/self-grade",
-                  json={"question_id": short["id"], "score": 0.5}).json() == {"ok": True}
+                  json={"question_id": short["id"], "score": 0.5}).json() == {"ok": True, "score": 0.5}
 
     result = c.post(f"/api/attempts/{attempt_id}/finish").json()
     assert result["correct"] == 2.5 and result["total"] == 4 and result["score_pct"] == 62.5
@@ -208,8 +209,7 @@ def test_full_learning_flow(app_env):
     rs = c.get("/api/review/summary").json()
     assert rs["due_count"] == 4 and rs["due_by_subject"][0]["due"] == 4 and rs["new_cards"] == 0
     session = c.post("/api/review/session", json={"limit": 10}).json()
-    assert len(session["questions"]) == 4
-    assert session["questions"][0]["id"] == mcqs[1]["id"]  # the confident miss comes first
+    assert {q["id"] for q in session["questions"]} == {q["id"] for q in qs}
     review_fb = c.post(f"/api/attempts/{session['attempt_id']}/answer",
                        json={"question_id": mcqs[0]["id"], "response": answer_key(mcqs[0]["id"]), "confidence": 3,
                              "time_ms": 1}).json()
@@ -246,6 +246,170 @@ def test_full_learning_flow(app_env):
     assert c.delete(f"/api/episodes/{episode['id']}").json() == {"ok": True}
     assert c.get(f"/api/episodes/{episode['id']}").status_code == 404
     assert c.get("/api/review/summary").json()["due_count"] == 0
+
+
+def _quiz_for_new_video(c) -> dict:
+    r = c.post("/api/import/youtube", json={"url": f"https://youtu.be/{VIDEO_ID}"}).json()
+    job = wait_job(c, r["job"]["id"])
+    return c.get(f"/api/quizzes/{job['quiz_id']}").json()
+
+
+def _answer(c, attempt_id, q, right=True, confidence=2):
+    if q["type"] == "mcq":
+        key = answer_key(q["id"])
+        response = key if right else (key + 1) % 4
+    else:
+        response = "my recollection"
+    return c.post(f"/api/attempts/{attempt_id}/answer",
+                  json={"question_id": q["id"], "response": response, "confidence": confidence, "time_ms": 1}).json()
+
+
+def _card(question_id):
+    with tx() as conn:
+        return dict(conn.execute("SELECT * FROM cards WHERE question_id = ?", (question_id,)).fetchone())
+
+
+def test_reasks_only_first_answer_counts(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    mcqs = [q for q in qs if q["type"] == "mcq"]
+    short = next(q for q in qs if q["type"] == "short")
+
+    first = _answer(c, aid, mcqs[0], right=False, confidence=3)
+    assert first["repeat"] is False and first["correct"] is False
+    card_after_first = _card(mcqs[0]["id"])
+    for _ in range(2):  # re-asked (up to twice): practice only
+        again = _answer(c, aid, mcqs[0], right=True, confidence=3)
+        assert again["repeat"] is True and again["correct"] is True and again["answer_text"] == "right0"
+    assert _card(mcqs[0]["id"]) == card_after_first       # FSRS untouched by the re-ask
+    _answer(c, aid, mcqs[1], right=True)
+
+    # Short answer, self-graded by key points; then re-asked and re-graded: no effect on the score.
+    assert _answer(c, aid, short)["score"] is None
+    assert c.post(f"/api/attempts/{aid}/self-grade",
+                  json={"question_id": short["id"], "key_points_hit": []}).json() == {"ok": True, "score": 0.0}
+    short_card = _card(short["id"])
+    assert short_card["reps"] == 1 and short_card["last_score"] == 0
+    assert _answer(c, aid, short)["repeat"] is True
+    g = c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": short["id"], "key_points_hit": [0]}).json()
+    assert g == {"ok": True, "score": 1.0, "repeat": True}
+    assert _card(short["id"]) == short_card
+
+    result = c.post(f"/api/attempts/{aid}/finish").json()
+    assert result["correct"] == 1 and result["total"] == 4      # mcq1 only; mcq2 unanswered, short 0
+    assert result["overconfident"] == 1
+    assert {m["question_id"] for m in result["missed"]} == {mcqs[0]["id"], mcqs[2]["id"], short["id"]}
+    stats = c.get("/api/stats").json()
+    assert stats["total_answers"] == 3 and stats["calibration"][2]["n"] == 1
+    # After finishing, a late re-ask still answers (practice) but never reopens the score.
+    assert _answer(c, aid, mcqs[1], right=False)["repeat"] is True
+    assert c.get(f"/api/attempts/{aid}").json()["correct"] == 1
+    assert c.post(f"/api/attempts/{aid}/answer", json={"question_id": mcqs[2]["id"], "response": 0,
+                                                       "confidence": 2, "time_ms": 1}).status_code == 409
+
+
+def test_self_grade_from_key_points():
+    from academy.api.quizzes import score_from_key_points
+
+    assert score_from_key_points([0, 1, 2], 3) == 1
+    assert score_from_key_points([2, 0], 4) == 0.5          # at least half
+    assert score_from_key_points([1], 3) == 0               # under half
+    assert score_from_key_points([0, 0, 9, -1], 2) == 0.5   # duplicates and bad indexes ignored
+    assert score_from_key_points([0], 1) == 1
+
+
+def test_self_grade_validation(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid = start["attempt_id"]
+    short = next(q for q in start["questions"] if q["type"] == "short")
+    mcq = next(q for q in start["questions"] if q["type"] == "mcq")
+    assert c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": short["id"], "score": 1}).status_code == 400
+    _answer(c, aid, short)
+    _answer(c, aid, mcq)
+    assert c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": short["id"]}).status_code == 400
+    assert c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": mcq["id"], "score": 1}).status_code == 400
+    # An explicit score still works; a correction later fixes the score without a second review.
+    assert c.post(f"/api/attempts/{aid}/self-grade",
+                  json={"question_id": short["id"], "score": 0.5}).json()["score"] == 0.5
+    assert c.post(f"/api/attempts/{aid}/self-grade",
+                  json={"question_id": short["id"], "key_points_hit": [0]}).json()["score"] == 1
+    assert _card(short["id"])["reps"] == 1
+    assert c.post(f"/api/attempts/{aid}/finish").json()["correct"] == 2
+
+
+def test_suspended_cards_leave_review(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    for q in qs:
+        _answer(c, aid, q, right=False)
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
+    assert c.get("/api/review/summary").json()["due_count"] == 3   # the short answer was never graded
+    assert c.post(f"/api/cards/{qs[0]['id']}/suspend", json={"suspended": True}).json() == {"ok": True}
+    assert c.get("/api/review/summary").json()["due_count"] == 2
+    assert c.get("/api/home").json()["due_count"] == 2
+    ep = c.get(f"/api/episodes/{quiz['episode']['id']}").json()
+    assert ep["card_stats"]["due"] == 2 and ep["subject"] is not None
+    assert c.get("/api/subjects").json()[0]["due_count"] == 2
+    session = c.post("/api/review/session", json={}).json()
+    assert qs[0]["id"] not in {q["id"] for q in session["questions"]} and len(session["questions"]) == 2
+    c.post(f"/api/cards/{qs[0]['id']}/suspend", json={"suspended": False})
+    assert c.get("/api/review/summary").json()["due_count"] == 3
+    assert c.post("/api/cards/999999/suspend", json={"suspended": True}).status_code == 404
+
+
+def test_unfinished_attempts_are_tolerated_everywhere(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    eid = quiz["episode"]["id"]
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    _answer(c, aid, next(q for q in qs if q["type"] == "short"))      # never self-graded
+    _answer(c, aid, next(q for q in qs if q["type"] == "mcq"), right=True)
+    c.post(f"/api/quizzes/{quiz['id']}/attempts")                     # started, nothing answered
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
+    c.post("/api/review/session", json={})                            # review left unfinished too
+
+    live = c.get(f"/api/attempts/{aid}").json()
+    assert live["correct"] == 1 and live["score_pct"] == 25.0
+    ep = c.get(f"/api/episodes/{eid}").json()
+    assert ep["attempts"] == [] and ep["last_score"] is None and ep["grade"] is None
+    stats = c.get("/api/stats").json()
+    assert stats["total_answers"] == 2 and stats["accuracy"] == 100.0 and stats["score_history"] == []
+    assert c.get("/api/home").status_code == 200
+    subj = c.get("/api/subjects").json()[0]
+    assert subj["avg_score"] is None and subj["grade"] is None
+    assert c.get(f"/api/subjects/{subj['id']}").status_code == 200
+    assert c.get("/api/review/summary").status_code == 200
+    retake = c.post(f"/api/quizzes/{quiz['id']}/attempts", json={"only_missed_from": aid}).json()
+    assert len(retake["questions"]) == 3
+
+
+def test_half_heard_episode_is_quizzed_only_up_to_the_resume_point(app_env):
+    c = app_env.client
+    r = c.post("/api/import/youtube", json={"url": f"https://youtu.be/{VIDEO_ID}", "make_quiz": False}).json()
+    eid = r["episode"]["id"]
+    with tx() as conn:  # as a Spotify sync would leave it: 5 of the transcript's 10 minutes heard
+        conn.execute("UPDATE episodes SET listened = 'in_progress', resume_s = 300 WHERE id = ?", (eid,))
+    job = wait_job(c, c.post(f"/api/episodes/{eid}/quiz").json()["id"])
+    assert job["status"] == "done"
+    prompt = app_env.provider.calls[-1]
+    assert "only listened up to 5:00" in prompt
+    transcript_part = prompt.split("</transcript>")[0]
+    assert "sentence number 19 " in transcript_part and "sentence number 20 " not in transcript_part
+    assert "Write exactly 10 questions" in prompt
+
+    with tx() as conn:
+        conn.execute("UPDATE episodes SET resume_s = 120 WHERE id = ?", (eid,))
+    job = wait_job(c, c.post(f"/api/episodes/{eid}/quiz").json()["id"])
+    assert job["status"] == "failed" and "only heard 2 min" in job["error"]
 
 
 def test_missing_transcript_fails_job_readably(app_env):
@@ -317,39 +481,117 @@ def test_spotify_sync_and_fresh_episode_push(app_env, monkeypatch):
 
     pushes = []
     monkeypatch.setattr(scheduler.push, "send_all", lambda *a, **kw: pushes.append((a, kw)) or 1)
+    from academy.db import get_setting
+    assert get_setting("fresh_episode_ids") is None  # first sync announces nothing
     history.insert(0, {**history[0], "spotify_id": "s2", "title": "New one", "fully_played": False})
     history[1]["fully_played"] = False  # replays of a played episode don't downgrade it
     from datetime import UTC, datetime
     scheduler.maybe_sync_spotify(datetime.now(UTC))
-    assert pushes == []  # s2 only in progress
+    assert get_setting("fresh_episode_ids") is None  # s2 only in progress
     history[0]["fully_played"] = True
     set_setting("spotify_last_auto_sync", None)
     scheduler.maybe_sync_spotify(datetime.now(UTC))
-    assert len(pushes) == 1 and "New one" in pushes[0][0][1]
+    new_id = c.get("/api/episodes", params={"q": "New one"}).json()[0]["id"]
+    assert get_setting("fresh_episode_ids") == [new_id]
+    assert pushes == []  # no separate push: it waits for the daily reminder
     assert c.get("/api/episodes", params={"q": "Old one"}).json()[0]["listened"] == "played"
-    set_setting("spotify_last_auto_sync", None)
-    scheduler.maybe_sync_spotify(datetime.now(UTC))
-    assert len(pushes) == 1  # max one per day
+
+    # The daily reminder folds it in, then forgets it.
+    set_setting("timezone", "UTC")
+    assert scheduler.maybe_send_reminder(datetime(2026, 5, 1, 20, 0, tzinfo=UTC))
+    (title, body), kw = pushes[0]
+    assert "New one" in body and kw["url"] == f"/episodes/{new_id}"
+    assert get_setting("fresh_episode_ids") is None
 
     assert c.post("/api/spotify/disconnect").json() == {"ok": True}
     assert c.get("/api/settings").json()["spotify_connected"] is False
 
 
-def test_reminder_rules(app_env, monkeypatch):
-    from datetime import UTC, datetime
+def _seed_due_cards(n_cards: int, show: str = "Huberman Lab") -> None:
+    now = "2026-01-01T00:00:00Z"
+    with tx() as conn:
+        eid = conn.execute("INSERT INTO episodes(source, title, show_name, created_at, updated_at) "
+                           "VALUES ('youtube', 'Ep', ?, ?, ?)", (show, now, now)).lastrowid
+        for _ in range(n_cards):
+            qid = conn.execute("INSERT INTO questions(episode_id, type, tier, prompt, answer_text, created_at) "
+                               "VALUES (?, 'mcq', 'core', 'p', 'a', ?)", (eid, now)).lastrowid
+            from academy import srs
+            srs.record_review(conn, qid, 0, 2)
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
 
-    assert scheduler.reminder_message(12, 4, True) == ("Time to review", "12 cards due — keep your 4-day streak 🔥")
-    assert scheduler.reminder_message(0, 4, True) is None
-    assert "streak alive" in scheduler.reminder_message(0, 4, False)[1]
+
+def _study(when):
+    from academy.db import now_iso
+    with tx() as conn:
+        qid = conn.execute("SELECT id FROM questions LIMIT 1").fetchone()[0]
+        zid = conn.execute("INSERT INTO quizzes(kind, created_at) VALUES ('review', ?)", (now_iso(when),)).lastrowid
+        aid = conn.execute("INSERT INTO attempts(quiz_id, question_ids, started_at) VALUES (?, ?, ?)",
+                           (zid, f"[{qid}]", now_iso(when))).lastrowid
+        conn.execute("INSERT INTO answers(attempt_id, question_id, response, score, confidence, answered_at) "
+                     "VALUES (?, ?, '0', 1, 2, ?)", (aid, qid, now_iso(when)))
+
+
+def test_reminder_message_wording():
+    t, b = scheduler.reminder_message(14, show="Huberman Lab", wording=0)
+    assert (t, b) == ("14 cards due", "About 4 min · Huberman Lab first")
+    assert scheduler.reminder_message(1, show="X", wording=0)[0] == "1 card due"
+    bodies = {scheduler.reminder_message(10, show="Acquired", wording=i) for i in range(len(scheduler.TEMPLATES))}
+    assert len(bodies) == len(scheduler.TEMPLATES) >= 6
+    assert all("10 card" in t + b and "3 min" in t + b and "Acquired" in t + b for t, b in bodies)
+    fresh = {"id": 3, "title": "LEGO", "show_name": "Acquired"}
+    assert scheduler.reminder_message(5, show="X", fresh=fresh)[1].endswith("New: quiz “LEGO”")
+    assert "LEGO" in scheduler.reminder_message(0, fresh=fresh, wording=1)[1]
+    assert "streak" in scheduler.reminder_message(0, streak_days=4)[1]
+
+
+def test_reminder_rules(app_env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from academy.db import get_setting
 
     sent = []
-    monkeypatch.setattr(scheduler.push, "send_all", lambda *a, **kw: sent.append(a) or 1)
+    monkeypatch.setattr(scheduler.push, "send_all", lambda *a, **kw: sent.append((a, kw)) or 1)
     set_setting("timezone", "UTC")
     set_setting("reminder_time", "19:30")
-    assert not scheduler.maybe_send_reminder(datetime(2026, 5, 1, 19, 0, tzinfo=UTC))
-    assert scheduler.maybe_send_reminder(datetime(2026, 5, 1, 19, 31, tzinfo=UTC))
-    assert not scheduler.maybe_send_reminder(datetime(2026, 5, 1, 21, 0, tzinfo=UTC))  # once a day
-    assert sent == [("Learn something today", "Pick an episode you listened to and quiz yourself.")]
+    day = datetime(2026, 5, 1, tzinfo=UTC)
+
+    # Nothing anywhere: a generic nudge, once a day, at the chosen time.
+    assert not scheduler.maybe_send_reminder(day.replace(hour=19))
+    assert scheduler.maybe_send_reminder(day.replace(hour=19, minute=31))
+    assert not scheduler.maybe_send_reminder(day.replace(hour=21))
+    assert sent[-1][0] == ("Learn something today", "Pick an episode you listened to and quiz yourself.")
+
+    # Due cards: specific, and the wording rotates day to day.
+    _seed_due_cards(10)
+    _study(day + timedelta(days=1, hours=8))           # studied this morning, but cards are still due → send
+    assert scheduler.maybe_send_reminder(day + timedelta(days=1, hours=20))
+    first = sent[-1]
+    assert "10 card" in "".join(first[0]) and "Huberman Lab" in "".join(first[0]) and first[1]["url"] == "/review"
+    assert scheduler.maybe_send_reminder(day + timedelta(days=2, hours=20))
+    assert sent[-1][0] != first[0]
+
+    # Studied today and nothing due → skip.
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2099-01-01T00:00:00Z'")
+    _study(day + timedelta(days=3, hours=9))
+    n = len(sent)
+    assert not scheduler.maybe_send_reminder(day + timedelta(days=3, hours=20))
+    assert len(sent) == n
+
+    # Ignored pushes: after 3 in a row, only every other day.
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
+    outcomes = [scheduler.maybe_send_reminder(day + timedelta(days=d, hours=20)) for d in range(4, 12)]
+    assert outcomes == [True, True, True, False, True, False, True, False]
+    assert get_setting("reminder_state")["ignored"] >= 3
+    # Coming back resets it: study after a push → daily again.
+    _study(day + timedelta(days=12, hours=8))
+    assert scheduler.maybe_send_reminder(day + timedelta(days=12, hours=20))
+    assert get_setting("reminder_state")["ignored"] == 0
+    assert scheduler.maybe_send_reminder(day + timedelta(days=13, hours=20))
+
+    set_setting("reminder_enabled", False)
+    assert not scheduler.maybe_send_reminder(day + timedelta(days=14, hours=20))
 
 
 def test_spa_static_serving(app_env, tmp_path, monkeypatch):

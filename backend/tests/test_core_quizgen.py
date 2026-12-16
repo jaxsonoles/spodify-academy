@@ -9,7 +9,14 @@ import pytest
 
 from academy.ai import provider as provider_mod
 from academy.ai.prompts import QUIZ_SCHEMA, SYSTEM_PROMPT, build_prompt
-from academy.ai.quizgen import QuizGenError, format_transcript, mix, question_count, validate_output
+from academy.ai.quizgen import (
+    QuizGenError,
+    format_transcript,
+    heard_segments,
+    mix,
+    question_count,
+    validate_output,
+)
 
 STUDIES = ("Whitehall II", "Framingham", "Nurses' Health", "UK Biobank")
 
@@ -40,7 +47,8 @@ def raw(questions):
 def test_question_count_scales_and_clamps():
     assert question_count(10 * 60, 0) == 10          # short episode → floor
     assert question_count(64 * 60, 0) == 14          # 64/8 + 6
-    assert question_count(5 * 3600, 0) == 30         # long episode → ceiling
+    assert question_count(5 * 3600, 0) == 25         # long episode → ceiling
+    assert question_count(241 * 60, 0) == 25         # Acquired-length episode hits the ceiling too
     assert question_count(None, 150 * 64) == 14      # duration estimated from words
     assert question_count(60 * 60, 0, override=7) == 7
 
@@ -49,7 +57,7 @@ def test_mix_targets_add_up():
     m = mix(20)
     assert m["core"] + m["detail"] + m["deep"] == 20
     assert m["mcq"] + m["short"] == 20
-    assert (m["core"], m["detail"], m["deep"], m["mcq"]) == (7, 8, 5, 14)
+    assert (m["core"], m["detail"], m["deep"], m["mcq"], m["short"]) == (7, 7, 6, 12, 8)
 
 
 def test_validation_drops_malformed_and_keeps_good():
@@ -84,6 +92,12 @@ def test_mcq_choices_are_shuffled_and_answer_index_follows():
     assert set(positions) == {0, 1, 2, 3} and min(positions.values()) > 25
 
 
+def test_markdown_emphasis_is_unwrapped():
+    q = validate_output(raw([short(prompt="What mistake about *which phase* of a **war** do __analysts__ make?")]))
+    assert q.questions[0]["prompt"] == "What mistake about which phase of a war do analysts make?"
+    assert validate_output(raw([short(prompt="Is 2 * 3 * 4 = 24?")])).questions[0]["prompt"] == "Is 2 * 3 * 4 = 24?"
+
+
 def test_letter_prefixes_are_stripped():
     q = validate_output(raw([mcq(choices=("A) one", "B) two", "C) three", "D) four"))])).questions[0]
     assert sorted(q["choices"]) == ["four", "one", "three", "two"]
@@ -116,6 +130,32 @@ def test_prompt_includes_task_and_retake_context():
     assert p.index("<transcript") < p.index("<task>")
     assert "Write exactly 12 questions" in p and "- History" in p and "Old question?" in p and "sleep part" in p
     assert "sponsor" in SYSTEM_PROMPT and QUIZ_SCHEMA["properties"]["questions"]["type"] == "array"
+
+
+def test_partial_listen_cuts_transcript_and_says_so():
+    segs = [{"start": i * 60.0, "text": f"minute {i}"} for i in range(60)]
+    assert len(heard_segments(segs, 1500)) == 25 and heard_segments(segs, None) == segs
+    p = build_prompt(transcript="[0:00] hi", transcript_source="youtube", word_count=2, sampled=False, title="Ep",
+                     show_name=None, duration_s=3600, release_date=None, description=None, existing_subjects=[],
+                     counts=mix(10), focus=None, avoid_prompts=[], heard_until_s=1500)
+    assert "only listened up to 25:00" in p and "never mention" in p
+    full = build_prompt(transcript="[0:00] hi", transcript_source="youtube", word_count=2, sampled=False, title="Ep",
+                        show_name=None, duration_s=3600, release_date=None, description=None, existing_subjects=[],
+                        counts=mix(10), focus=None, avoid_prompts=[])
+    assert "only listened" not in full
+
+
+def test_quotes_pin_the_timestamp_to_the_segment_that_contains_them():
+    segs = [{"start": 0.0, "text": "Welcome back to the show."},
+            {"start": 12.5, "text": "We looked at the Whitehall study"},
+            {"start": 15.0, "text": "of British civil servants, and the gradient was steep."},
+            {"start": 400.0, "text": "Again: we looked at the Whitehall study of British civil servants."}]
+    q1 = mcq(quote="\u201cwe looked at the Whitehall study of British civil servants\u201d", timestamp_s=0)
+    q2 = mcq(prompt="Second mention?", quote="we looked at the Whitehall study of British civil servants",
+             timestamp_s=390)
+    q3 = mcq(prompt="Made up?", quote="this sentence was never said in the episode at all", timestamp_s=77)
+    out = validate_output(raw([q1, q2, q3]), segments=segs)
+    assert [q["timestamp_s"] for q in out.questions] == [12, 400, 77]
 
 
 def _fake_claude(tmp_path, envelope: dict, exit_code: int = 0):

@@ -12,7 +12,9 @@ def test_init_creates_schema_and_is_idempotent(fresh_db):
     conn = sqlite3.connect(fresh_db)
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert TABLES <= names
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == max(db.MIGRATIONS)
+    assert "suspended" in {r[1] for r in conn.execute("PRAGMA table_info(cards)")}
+    assert "repeat_score" in {r[1] for r in conn.execute("PRAGMA table_info(answers)")}
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
