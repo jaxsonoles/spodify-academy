@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import push, spotify
-from ..ai.provider import api_key
+from ..ai.provider import MODEL_RE, api_key
 from ..config import settings
 from ..db import get_setting, set_setting
 from ..prefs import pref
@@ -71,6 +71,8 @@ def get_settings() -> dict:
 @router.put("/settings")
 def put_settings(body: SettingsUpdate) -> dict:
     sent = body.model_fields_set
+    if "model" in sent and not MODEL_RE.match(body.model or ""):
+        raise HTTPException(400, "model must start with a letter or digit and contain only letters, digits, '.', '_', ':', or '-' (max 80 chars).")
     if "reminder_time" in sent and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", body.reminder_time or ""):
         raise HTTPException(400, "reminder_time must be HH:MM (24-hour).")
     if "timezone" in sent:

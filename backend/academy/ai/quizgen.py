@@ -9,6 +9,7 @@ favours), and duplicates of earlier questions are removed.
 from __future__ import annotations
 
 import bisect
+import logging
 import random
 import re
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ from typing import Any
 
 from .prompts import QUIZ_SCHEMA, SYSTEM_PROMPT, build_prompt
 from .provider import AIProvider
+
+log = logging.getLogger(__name__)
 
 # Opus has a 1M-token context; ~600k chars (~150k tokens) leaves ample room
 # for the prompt and the reply. Only longer transcripts get sampled.
@@ -155,6 +158,7 @@ def validate_output(
             questions.append(clean)
     if not questions:
         raise QuizGenError("The AI's quiz had no usable questions. Try generating again.")
+    _warn_mcq_length_bias(questions)
     if segments:
         index = _WordIndex(segments)
         for q in questions:
@@ -212,6 +216,27 @@ def _clean_question(q: Any, rng: random.Random) -> dict[str, Any] | None:
         out["answer_text"] = answer
         out["key_points"] = _unique_strings(q.get("key_points"), limit=6, max_len=200)
     return out
+
+
+def _warn_mcq_length_bias(questions: list[dict[str, Any]]) -> None:
+    """Log a warning (without rejecting) when the correct option is strictly longest in >50% of MCQs."""
+    mcqs = [q for q in questions if q["type"] == "mcq"]
+    if not mcqs:
+        return
+    strictly_longest = sum(
+        1
+        for q in mcqs
+        if len(q["choices"][q["answer_index"]])
+        > max(len(c) for i, c in enumerate(q["choices"]) if i != q["answer_index"])
+    )
+    pct = 100.0 * strictly_longest / len(mcqs)
+    if pct > 50.0:
+        log.warning(
+            "MCQ length bias: correct choice is strictly longest in %.0f%% (%d/%d) of MCQs",
+            pct,
+            strictly_longest,
+            len(mcqs),
+        )
 
 
 def _clean_guide(guide: Any) -> dict[str, Any]:

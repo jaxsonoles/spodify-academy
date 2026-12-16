@@ -207,3 +207,54 @@ def test_provider_selection(fresh_db, monkeypatch):
     set_setting("model", "sonnet")
     p = provider_mod.get_provider()
     assert isinstance(p, provider_mod.AnthropicAPIProvider) and p.model == "claude-sonnet-5-5"
+
+
+@pytest.mark.parametrize("bad", ["", "-opus", "--dangerously-skip-permissions", "bad model", "opus\n", "a" * 81, "a/b"])
+def test_model_validation_rejects_invalid_names(bad):
+    with pytest.raises(provider_mod.AIError):
+        provider_mod.ClaudeCLIProvider(bad)
+    with pytest.raises(provider_mod.AIError):
+        provider_mod.AnthropicAPIProvider(bad, "sk-test")
+
+
+def test_model_validation_accepts_valid_names():
+    for good in ("opus", "claude-opus-5-5", "claude_3.5:latest", "a" * 80):
+        assert provider_mod.validate_model(good) == good
+
+
+def test_cli_provider_raises_on_nonzero_exit_without_structured_output(tmp_path, fresh_db):
+    binary = _fake_claude(tmp_path, {"is_error": False, "result": "something broke"}, exit_code=2)
+    with pytest.raises(provider_mod.AIError, match="exit 2"):
+        provider_mod.ClaudeCLIProvider("opus", claude_bin=binary).generate_json("s", "p", {})
+
+    # Clean structured_output still succeeds even if exit code were non-zero.
+    binary_ok = _fake_claude(tmp_path, {"is_error": False, "structured_output": {"ok": True}}, exit_code=1)
+    assert provider_mod.ClaudeCLIProvider("opus", claude_bin=binary_ok).generate_json("s", "p", {}) == {"ok": True}
+
+
+def test_mcq_length_bias_logs_warning_without_rejecting(caplog):
+    import logging
+
+    biased = [
+        mcq(prompt="Q1?", choices=("this is clearly the longest correct answer by far", "short a", "short b", "short c"), answer_index=0),
+        mcq(prompt="Q2?", choices=("another very long and detailed correct option here", "tiny a", "tiny b", "tiny c"), answer_index=0),
+        mcq(prompt="Q3?", choices=("short right", "a much longer distractor choice", "medium b", "medium c"), answer_index=0),
+    ]
+    with caplog.at_level(logging.WARNING, logger="academy.ai.quizgen"):
+        out = validate_output(raw(biased))
+    assert len(out.questions) == 3  # logged, not rejected
+    assert any("67%" in r.message for r in caplog.records)
+
+    caplog.clear()
+    balanced = [
+        mcq(prompt="Q1?", choices=("this is clearly the longest correct answer by far", "short a", "short b", "short c"), answer_index=0),
+        mcq(prompt="Q2?", choices=("short right", "a much longer distractor choice", "medium b", "medium c"), answer_index=0),
+    ]
+    with caplog.at_level(logging.WARNING, logger="academy.ai.quizgen"):
+        validate_output(raw(balanced))
+    assert not caplog.records
+
+
+def test_prompts_enforce_atomic_short_answers_and_mcq_length_balance():
+    assert "ONE single thing" in SYSTEM_PROMPT
+    assert "NOT be systematically the longest" in SYSTEM_PROMPT

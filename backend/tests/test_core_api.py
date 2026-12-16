@@ -459,6 +459,9 @@ def test_settings_partial_update_and_validation(app_env):
     assert s["questions_per_quiz"] is None and s["daily_goal"] == 30 and s["anthropic_api_key_set"]
     assert c.put("/api/settings", json={"timezone": "Mars/Base"}).status_code == 400
     assert c.put("/api/settings", json={"reminder_time": "25:00"}).status_code == 400
+    assert c.put("/api/settings", json={"model": "-evil-flag"}).status_code == 400
+    assert c.put("/api/settings", json={"model": "bad model"}).status_code == 400
+    assert c.put("/api/settings", json={"model": "claude-sonnet-5-5"}).json()["model"] == "claude-sonnet-5-5"
     bad = c.put("/api/settings", json={"daily_goal": 0})
     assert bad.status_code == 422 and isinstance(bad.json()["detail"], str)
 

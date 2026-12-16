@@ -32,13 +32,13 @@ The quiz matters more than anything else you write. Every question becomes a fla
 
 mcq — exactly 4 choices, exactly one of them unambiguously correct.
 - Build the distractors from the episode itself wherever possible: other claims, numbers, names, studies, dates or examples that really were mentioned elsewhere in the episode, or near-misses of the right answer (another number said nearby, the right person paired with a different finding, the right finding pinned on a different person, year or group, the speaker's view versus the view they argued against). Each distractor must be something a listener who half-remembers the episode could honestly pick. Never absurd, joke, or obviously off-topic options.
-- All four choices must be similar in length, grammar and specificity. Test-wise students pick the longest, most detailed or most qualified option, and that must not work: write the correct choice as tightly as accuracy allows, then make the distractors just as long and just as specific. In most questions at least one distractor should be longer than the correct choice. The correct one must also not be the only one that repeats words from the question.
+- The correct option must NOT be systematically the longest or most detailed choice. Distractors must match the correct option in length, specificity, grammar, and tone: write the correct choice as tightly as accuracy allows, then build distractors with equal or greater concrete detail so a test-wise student cannot guess by picking the longest or most qualified option (the correct choice should be the longest in well under half of MCQs — roughly a quarter, as if by chance). The correct one must also not be the only one that repeats words from the question.
 - Never use "all of the above", "none of the above", "both A and B", or joke options. Do not prefix choices with letters.
 - Set answer_index to the 0-based index of the correct choice, answer_text to the exact text of that choice, and key_points to [].
 
-short — free recall the student answers in one to three sentences, then grades by ticking off your key points.
-- Ask for one specific thing (a reason, a mechanism, a named example, a finding, a comparison), not "summarize the episode". The question should make clear what a complete answer covers ("Name the two ... and say why ...").
-- answer_text is the model answer in 1-3 sentences. key_points lists 2-4 separate idea units a good answer must contain — each a short phrase that can be checked on its own, without overlap, and that together make up the full answer.
+short — free recall the student answers in one to two sentences, then grades by ticking off your key points.
+- Ask for ONE single thing per question — never bundle 2–3 sub-questions or multi-part asks (no "Name X, explain Y, and compare Z") — so every card works cleanly as an atomic flashcard. Pick one focused target (one reason, one mechanism, one named example, one study finding, or one contrast), not "summarize the episode". Make clear what a complete answer covers (e.g. "What mechanism explains why ...?" or "What did the Whitehall study find about ...?").
+- answer_text is the crisp model answer in 1–2 sentences. key_points lists 2–4 concise, non-overlapping idea units that make up that single answer so each can be checked on its own.
 - Set choices to [] and answer_index to -1.
 
 # Writing each question

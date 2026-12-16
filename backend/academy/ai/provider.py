@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from typing import Any, Protocol
 
@@ -27,10 +28,18 @@ API_MODEL_IDS = {
     "sonnet": "claude-sonnet-5-5",
     "haiku": "claude-haiku-5-5",
 }
+MODEL_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
 
 
 class AIError(Exception):
     """A provider call failed. The message is shown to the user as-is."""
+
+
+def validate_model(model: str) -> str:
+    """Validate a model identifier (alphanumeric start; rejects CLI flag injection like '-...')."""
+    if not isinstance(model, str) or not MODEL_RE.match(model):
+        raise AIError("Invalid model name: must start with a letter or digit and use only letters, digits, '.', '_', ':', '-'.")
+    return model
 
 
 class AIProvider(Protocol):
@@ -55,7 +64,7 @@ class ClaudeCLIProvider:
     name = "claude_cli"
 
     def __init__(self, model: str, claude_bin: str | None = None):
-        self.model = model
+        self.model = validate_model(model)
         self.claude_bin = claude_bin or settings.claude_bin
         self.cwd = settings.data_dir / "cli-cwd"
 
@@ -97,6 +106,9 @@ class ClaudeCLIProvider:
         structured = envelope.get("structured_output")
         if isinstance(structured, dict):
             return structured
+        if proc.returncode != 0:
+            detail = (str(envelope.get("result") or "") or proc.stderr or proc.stdout or "unknown error").strip()[-500:]
+            raise AIError(f"Claude CLI failed (exit {proc.returncode}): {detail}")
         return _parse_json_text(envelope.get("result") or "")
 
 
@@ -111,7 +123,8 @@ class AnthropicAPIProvider:
     name = "anthropic_api"
 
     def __init__(self, model: str, api_key: str):
-        self.model = API_MODEL_IDS.get(model, model)
+        validated = validate_model(model)
+        self.model = API_MODEL_IDS.get(validated, validated)
         self.api_key = api_key
 
     def generate_json(self, system: str, prompt: str, schema: dict, *, timeout_s: int = 900) -> dict:
