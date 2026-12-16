@@ -258,3 +258,32 @@ def test_mcq_length_bias_logs_warning_without_rejecting(caplog):
 def test_prompts_enforce_atomic_short_answers_and_mcq_length_balance():
     assert "ONE single thing" in SYSTEM_PROMPT
     assert "NOT be systematically the longest" in SYSTEM_PROMPT
+    assert "3-6 short topic tags" in SYSTEM_PROMPT
+    assert "3-6" in QUIZ_SCHEMA["properties"]["topics"]["description"]
+
+
+def test_topics_validation_drops_over_40_chars_and_trims_to_6():
+    data = raw([mcq()])
+    exact_40 = "a" * 40
+    over_40 = "b" * 41
+    data["topics"] = [
+        "Unconscious bias",
+        over_40,
+        "Group behavior",
+        "unconscious bias",  # duplicate (case-insensitive)
+        exact_40,
+        "Sleep pressure",
+        "Memory",
+        "Habits",
+        "Extra seventh tag",
+        "Extra eighth tag",
+    ]
+    out = validate_output(data)
+    assert out.topics == [
+        "Unconscious bias",
+        "Group behavior",
+        exact_40,
+        "Sleep pressure",
+        "Memory",
+        "Habits",
+    ]

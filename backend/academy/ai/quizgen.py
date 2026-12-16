@@ -167,7 +167,7 @@ def validate_output(
                 q["timestamp_s"] = found
 
     subject = _text((raw.get("subject") or {}).get("name"))[:40] or "General Studies"
-    topics = _unique_strings(raw.get("topics"), limit=10, max_len=60)
+    topics = _unique_strings(raw.get("topics"), limit=6, max_len=40, drop_long=True)
     return GeneratedQuiz(subject=subject, topics=topics, guide=_clean_guide(raw.get("guide")), questions=questions)
 
 
@@ -267,11 +267,17 @@ def _text(value: Any) -> str:
     return _EMPHASIS.sub(r"\2", " ".join(value.split())) if isinstance(value, str) else ""
 
 
-def _unique_strings(values: Any, *, limit: int, max_len: int) -> list[str]:
+def _unique_strings(values: Any, *, limit: int, max_len: int, drop_long: bool = False) -> list[str]:
     out: list[str] = []
     for v in values if isinstance(values, list) else []:
-        s = _text(v)[:max_len]
-        if s and s.lower() not in (o.lower() for o in out):
+        s = _text(v)
+        if not s:
+            continue
+        if len(s) > max_len:
+            if drop_long:
+                continue
+            s = s[:max_len]
+        if s.lower() not in (o.lower() for o in out):
             out.append(s)
     return out[:limit]
 

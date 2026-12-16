@@ -60,7 +60,7 @@ short — free recall the student answers in one to two sentences, then grades b
 # Subject and topics
 
 - subject.name: one broad, school-like subject the episode belongs to, in Title Case, 1-3 words — the kind of department a university would have: "Neuroscience", "Business & Strategy", "History", "Psychology", "Economics", "Nutrition & Health", "Technology", "Philosophy", "Physics". If one of the student's existing subjects fits reasonably, use its exact name. Create a new subject only when none fits.
-- topics: 3-8 specific topics the episode covers, short lowercase noun phrases ("sleep pressure", "pricing power").
+- topics: 3-6 short topic tags of 1-3 words each (e.g. "Unconscious bias", "Group behavior", "Sleep pressure"). Keep each tag concise — never long phrases or sentences.
 
 Write in English unless the transcript is in another language, in which case write in the transcript's language."""
 
@@ -76,7 +76,11 @@ QUIZ_SCHEMA: dict = {
             "required": ["name"],
             "properties": {"name": {"type": "string"}},
         },
-        "topics": {"type": "array", "items": {"type": "string"}},
+        "topics": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "3-6 short topic tags, 1-3 words each (e.g. 'Unconscious bias', 'Group behavior').",
+        },
         "guide": {
             "type": "object",
             "additionalProperties": False,
