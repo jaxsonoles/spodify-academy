@@ -27,6 +27,7 @@ from typing import Callable
 
 import httpx
 
+from .. import netsafe
 from ..config import settings
 from .models import Segment
 from .parse import dedupe_segments, format_timestamp
@@ -82,8 +83,9 @@ def _download_url(url: str, dest: Path, progress: Callable[[str], None]) -> None
     last_err: Exception | None = None
     for attempt in range(2):
         try:
-            with httpx.stream(
-                "GET", url, follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0),
+            with netsafe.safe_stream(
+                url,
+                timeout=httpx.Timeout(60.0, connect=15.0),
                 headers={"User-Agent": "SpodifyAcademy/0.1"},
             ) as r:
                 r.raise_for_status()
@@ -99,6 +101,8 @@ def _download_url(url: str, dest: Path, progress: Callable[[str], None]) -> None
                             progress(f"Downloading audio… {100 * n // total}%")
                             last_report = time.monotonic()
             return
+        except netsafe.UnsafeURLError as e:
+            raise WhisperUnavailable(f"refused audio URL ({e})") from e
         except WhisperUnavailable:
             raise
         except httpx.HTTPError as e:
@@ -131,8 +135,8 @@ def _download_youtube_audio(video_id: str, tmpdir: Path) -> Path:
 
 def _to_wav(src: Path, dest: Path) -> float:
     proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", str(SAMPLE_RATE),
-         "-c:a", "pcm_s16le", str(dest)],
+        ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i", str(src),
+         "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(dest)],
         capture_output=True, text=True, timeout=1800,
     )
     if proc.returncode != 0:

@@ -22,6 +22,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from . import netsafe
 from .config import settings
 from .db import get_setting, set_setting
 
@@ -194,7 +195,7 @@ def _api(path: str, params: dict | None = None) -> Any:
             token = get_valid_token(force_refresh=True)
             continue
         if r.status_code == 429:
-            wait = int(r.headers.get("retry-after") or 5)
+            wait = netsafe.parse_retry_after(r.headers.get("retry-after"), default=5.0)
             try:
                 reason = r.json().get("reason") or (r.json().get("error") or {}).get("reason")
             except (ValueError, AttributeError):

@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid02, b64urlencode
 from pywebpush import WebPushException, webpush
 
+from . import netsafe
 from .config import settings
 from .db import now_iso, tx
 
@@ -47,6 +48,7 @@ def public_key() -> str:
 
 
 def subscribe(endpoint: str, keys: dict) -> None:
+    endpoint = netsafe.validate_url(endpoint, https_only=True)
     with tx() as conn:
         conn.execute(
             "INSERT INTO push_subscriptions(endpoint, keys, created_at) VALUES (?, ?, ?) "
@@ -73,21 +75,27 @@ def send_all(title: str, body: str, *, url: str = "/", tag: str = "academy") -> 
     vapid = _vapid()
     payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
     sent = 0
-    for sub in subs:
-        try:
-            webpush(
-                {"endpoint": sub["endpoint"], "keys": json.loads(sub["keys"])},
-                data=payload,
-                vapid_private_key=vapid,
-                vapid_claims={"sub": settings.contact_email},
-                timeout=15,
-                ttl=12 * 3600,
-            )
-            sent += 1
-        except WebPushException as e:
-            status = getattr(e.response, "status_code", None)
-            if status in (404, 410):
-                unsubscribe(sub["endpoint"])
-            else:
-                log.warning("push to %s failed: %s", sub["endpoint"][:60], e)
+    with netsafe.safe_requests_session(https_only=True) as session:
+        for sub in subs:
+            endpoint = sub["endpoint"]
+            try:
+                netsafe.validate_url(endpoint, https_only=True)
+                webpush(
+                    {"endpoint": endpoint, "keys": json.loads(sub["keys"])},
+                    data=payload,
+                    vapid_private_key=vapid,
+                    vapid_claims={"sub": settings.contact_email},
+                    timeout=15,
+                    ttl=12 * 3600,
+                    requests_session=session,
+                )
+                sent += 1
+            except WebPushException as e:
+                status = getattr(e.response, "status_code", None)
+                if status in (404, 410):
+                    unsubscribe(endpoint)
+                else:
+                    log.warning("push to %s failed: %s", endpoint[:60], e)
+            except netsafe.UnsafeURLError as e:
+                log.warning("push to %s refused: %s", endpoint[:60], e)
     return sent

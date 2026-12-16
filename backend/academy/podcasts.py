@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 import httpx
 from rapidfuzz import fuzz
 
+from . import netsafe
 from .transcripts.matching import normalize_title, score_rss_item
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,8 @@ _PODCAST_NS_ALIASES = ("https://podcastindex.org/namespace/1.0", "https://github
 
 _feed_cache: dict[str, tuple[float, list[dict], dict]] = {}
 _cache_lock = threading.Lock()
+# Tests swap this for httpx.MockTransport.
+_transport: httpx.BaseTransport | None = None
 
 
 class PodcastError(Exception):
@@ -43,33 +46,39 @@ class PodcastError(Exception):
 
 
 def _get(url: str, params: dict | None = None, max_bytes: int | None = None) -> httpx.Response:
-    """GET with one retry on network errors / 5xx / 429."""
+    """GET with one retry on network errors / 5xx / 429, validating URL and every redirect hop."""
     last: Exception | None = None
     for attempt in range(2):
         try:
-            with httpx.Client(timeout=TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as c:
+            with netsafe.safe_stream(
+                url,
+                params=params,
+                timeout=TIMEOUT,
+                headers={"User-Agent": USER_AGENT},
+                transport=_transport,
+            ) as s:
                 if max_bytes is None:
-                    r = c.get(url, params=params)
+                    content = s.read()
                 else:
-                    with c.stream("GET", url, params=params) as s:
-                        buf = bytearray()
-                        for chunk in s.iter_bytes():
-                            buf.extend(chunk)
-                            if len(buf) > max_bytes:
-                                raise PodcastError(f"File is larger than {max_bytes // 1_000_000} MB: {url}")
-                    # Body is already decoded; drop encoding headers so httpx doesn't decode it again.
-                    hdrs = [(k, v) for k, v in s.headers.items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
-                    r = httpx.Response(s.status_code, headers=hdrs, content=bytes(buf), request=s.request)
+                    buf = bytearray()
+                    for chunk in s.iter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            raise PodcastError(f"File is larger than {max_bytes // 1_000_000} MB: {url}")
+                    content = bytes(buf)
+                # Body is already decoded; drop encoding headers so httpx doesn't decode it again.
+                hdrs = [(k, v) for k, v in s.headers.items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+                r = httpx.Response(s.status_code, headers=hdrs, content=content, request=s.request)
             if r.status_code == 429 or r.status_code >= 500:
                 last = PodcastError(f"HTTP {r.status_code} from {httpx.URL(url).host}")
                 if attempt == 0:
-                    time.sleep(min(float(r.headers.get("retry-after") or 2), 10))
+                    time.sleep(netsafe.parse_retry_after(r.headers.get("retry-after"), default=2.0, max_s=10.0))
                     continue
                 raise last
             if r.status_code >= 400:
                 raise PodcastError(f"HTTP {r.status_code} fetching {url}")
             return r
-        except PodcastError:
+        except (PodcastError, netsafe.UnsafeURLError):
             raise
         except httpx.HTTPError as e:
             last = e

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from .. import library
+from .. import library, netsafe
 
 router = APIRouter()
 
@@ -27,7 +27,10 @@ def search_episodes(feed_url: str) -> list[dict]:
     from ..podcasts import feed_episodes
 
     try:
+        feed_url = netsafe.validate_url(feed_url)
         items = feed_episodes(feed_url)
+    except netsafe.UnsafeURLError as e:
+        raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"Couldn't read that podcast feed: {e}") from e
     return [

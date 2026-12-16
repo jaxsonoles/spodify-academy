@@ -157,9 +157,14 @@ def import_youtube(conn: sqlite3.Connection, url: str) -> int:
 
 def import_rss(conn: sqlite3.Connection, feed_url: str, guid: str) -> int:
     """Episode id for a podcast-feed episode, reading the feed only for new ones."""
+    from . import netsafe
     from .jobs import UserError
     from .podcasts import feed_episodes, feed_info
 
+    try:
+        feed_url = netsafe.validate_url(feed_url)
+    except netsafe.UnsafeURLError as e:
+        raise UserError(str(e)) from e
     row = conn.execute(
         "SELECT id FROM episodes WHERE source = 'rss' AND rss_feed_url = ? AND rss_guid = ?", (feed_url, guid)
     ).fetchone()

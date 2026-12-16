@@ -425,7 +425,16 @@ def test_bad_youtube_link_is_a_400(app_env):
     assert r.status_code == 400 and "YouTube" in r.json()["detail"]
 
 
-def test_podcast_search_and_rss_import(app_env):
+def test_podcast_search_and_rss_import(app_env, monkeypatch):
+    import ipaddress
+    from academy import netsafe
+
+    orig_resolve = netsafe.resolve_host
+    monkeypatch.setattr(
+        netsafe,
+        "resolve_host",
+        lambda host, port: [ipaddress.ip_address("93.184.216.34")] if host == "f" else orig_resolve(host, port),
+    )
     c = app_env.client
     assert c.get("/api/search/podcasts", params={"q": "huberman"}).json()[0]["feed_url"] == "https://f"
     eps = c.get("/api/search/episodes", params={"feed_url": "https://f"}).json()
@@ -436,6 +445,9 @@ def test_podcast_search_and_rss_import(app_env):
     listed = c.get("/api/episodes", params={"filter": "unquizzed", "q": "one"}).json()
     assert [e["id"] for e in listed] == [r["episode"]["id"]]
     assert c.get("/api/episodes", params={"filter": "quizzed"}).json() == []
+    # Private / Tailscale / non-http feed URLs are rejected.
+    assert c.get("/api/search/episodes", params={"feed_url": "http://127.0.0.1:8980/api/settings"}).status_code == 400
+    assert c.post("/api/import/rss", json={"feed_url": "http://100.64.0.1/feed", "guid": "g1"}).status_code == 400
 
 
 def test_settings_partial_update_and_validation(app_env):
@@ -452,9 +464,22 @@ def test_settings_partial_update_and_validation(app_env):
 
 
 def test_push_subscriptions(app_env, monkeypatch):
+    import ipaddress
+    from academy import netsafe
+
+    orig_resolve = netsafe.resolve_host
+    monkeypatch.setattr(
+        netsafe,
+        "resolve_host",
+        lambda host, port: [ipaddress.ip_address("93.184.216.34")] if host == "push.example" else orig_resolve(host, port),
+    )
     c = app_env.client
     sub = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "k", "auth": "a"}}
     assert c.post("/api/push/subscribe", json=sub).json() == {"ok": True}
+    # Non-HTTPS and private/Tailscale push endpoints are rejected.
+    assert c.post("/api/push/subscribe", json={**sub, "endpoint": "http://push.example/abc"}).status_code == 400
+    assert c.post("/api/push/subscribe", json={**sub, "endpoint": "https://127.0.0.1/abc"}).status_code == 400
+    assert c.post("/api/push/subscribe", json={**sub, "endpoint": "https://100.64.0.1/abc"}).status_code == 400
     sent = []
     monkeypatch.setattr("academy.push.webpush", lambda info, **kw: sent.append((info, kw)))
     assert c.post("/api/push/test").json() == {"sent": 1}

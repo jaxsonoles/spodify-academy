@@ -23,7 +23,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from .. import podcasts, youtube
+from .. import netsafe, podcasts, youtube
 from ..config import settings
 from . import captions, matching, whisper
 from .models import EpisodeQuery, Segment, Transcript, TranscriptNotFound
@@ -370,7 +370,7 @@ def find_transcript(q: EpisodeQuery, progress: Progress | None = None) -> Transc
                             reasons.append(f"RSS transcript unusable ({e})")
                     else:
                         reasons.append("no RSS transcript for this episode")
-        except podcasts.PodcastError as e:
+        except (podcasts.PodcastError, netsafe.UnsafeURLError) as e:
             reasons.append(f"RSS lookup failed ({e})")
 
     # 3. YouTube search (only when we weren't handed a specific video)

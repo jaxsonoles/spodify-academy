@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import push
+from .. import netsafe, push
 
 router = APIRouter()
 
@@ -26,7 +26,10 @@ class Unsubscribe(BaseModel):
 
 @router.post("/push/subscribe")
 def subscribe(body: Subscription) -> dict:
-    push.subscribe(body.endpoint, body.keys.model_dump())
+    try:
+        push.subscribe(body.endpoint, body.keys.model_dump())
+    except netsafe.UnsafeURLError as e:
+        raise HTTPException(400, str(e)) from e
     return {"ok": True}
 
 

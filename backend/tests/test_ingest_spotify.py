@@ -152,6 +152,28 @@ def test_429_waits_retry_after(monkeypatch, store):
     assert sleeps == [3]
 
 
+def test_429_handles_http_date_and_non_numeric_retry_after(monkeypatch, store):
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    connected(store)
+    sleeps, n = [], {"i": 0}
+    monkeypatch.setattr(spotify.time, "sleep", sleeps.append)
+    future_hdr = format_datetime(datetime.now(UTC) + timedelta(seconds=2), usegmt=True)
+
+    def handler(req):
+        n["i"] += 1
+        if n["i"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "soon"})
+        if n["i"] == 2:
+            return httpx.Response(429, headers={"Retry-After": future_hdr})
+        return httpx.Response(200, json={"id": "u1", "display_name": "Jax", "images": []})
+
+    use(monkeypatch, handler)
+    assert spotify.current_user()["display_name"] == "Jax"
+    assert len(sleeps) == 2 and sleeps[0] == 5.0 and 0.0 <= sleeps[1] <= 5.0
+
+
 def test_429_long_wait_gives_readable_error(monkeypatch, store):
     connected(store)
     use(monkeypatch, lambda req: httpx.Response(429, headers={"Retry-After": "7200"}))
