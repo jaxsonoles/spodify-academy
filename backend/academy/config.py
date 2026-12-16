@@ -34,7 +34,12 @@ class Settings:
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
     claude_bin: str = field(default_factory=lambda: _env("CLAUDE_BIN") or str(Path.home() / ".local/bin/claude"))
     default_model: str = field(default_factory=lambda: _env("ACADEMY_MODEL", "opus"))
-    contact_email: str = field(default_factory=lambda: _env("ACADEMY_CONTACT_EMAIL", "mailto:admin@localhost"))
+    # VAPID "sub" claim. Apple's push service rejects localhost contacts, so default to the app's own URL.
+    contact_email: str = field(default_factory=lambda: _env("ACADEMY_CONTACT_EMAIL"))
+
+    def __post_init__(self) -> None:
+        if not self.contact_email:
+            object.__setattr__(self, "contact_email", self.public_url)
     # Background reminders + Spotify resync. Tests turn it off ("0").
     scheduler_enabled: bool = field(default_factory=lambda: _env("ACADEMY_SCHEDULER", "1") != "0")
 

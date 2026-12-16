@@ -67,9 +67,13 @@ def test_send_all_isolates_per_subscription_failures(fresh_db, monkeypatch):
     assert "https://good.example/5" in remaining
 
 
-def test_startup_warns_about_localhost_contact_email(fresh_db, caplog):
+def test_startup_warns_about_localhost_contact_email(fresh_db, caplog, monkeypatch):
+    import dataclasses
+
+    from academy import main
     from academy.main import create_app
 
+    monkeypatch.setattr(main, "settings", dataclasses.replace(main.settings, contact_email="mailto:admin@localhost"))
     with caplog.at_level(logging.WARNING, logger="academy"):
         with TestClient(create_app()):
             pass
