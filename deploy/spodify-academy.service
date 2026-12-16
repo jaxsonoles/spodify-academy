@@ -1,0 +1,33 @@
+# systemd *user* unit. Install with:
+#   mkdir -p ~/.config/systemd/user
+#   cp ~/.t3/projects/spodify-academy/deploy/spodify-academy.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now spodify-academy
+#
+# A user unit stops when the last session for the user ends unless lingering is
+# on (`sudo loginctl enable-linger ceo`).
+#
+# Quiz generation shells out to `claude`, which needs the same OAuth credentials
+# the interactive CLI uses. Those live under $HOME, which is why this is a user
+# unit and not a system one.
+#
+# Serves 127.0.0.1:8980; expose it over HTTPS with:
+#   tailscale serve --bg --https=8446 http://127.0.0.1:8980
+
+[Unit]
+Description=Spodify Academy — podcast quizzes and spaced review
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.t3/projects/spodify-academy/backend
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run python -m academy
+Restart=on-failure
+RestartSec=10s
+# Quiz jobs run up to 15 minutes; a stop interrupts them (they're marked failed
+# on the next start), so don't wait for them.
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

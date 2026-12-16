@@ -1,0 +1,201 @@
+# API contract
+
+All endpoints are JSON under `/api`. Single user — no auth beyond the tailnet.
+Errors: non-2xx with `{"detail": "human readable message"}`.
+Timestamps are ISO-8601 UTC strings. Durations are seconds unless named `_ms`.
+
+## Shared types (TypeScript notation)
+
+```ts
+type Tier = "core" | "detail" | "deep";
+type QType = "mcq" | "short";
+
+interface Subject {
+  id: number; name: string; color: string;          // hex, e.g. "#e8115b"
+  episode_count: number;
+  quiz_count: number;
+  avg_score: number | null;                         // 0–100, latest attempt per episode, averaged
+  grade: string | null;                             // "A+".."F"
+  retention: number | null;                         // 0–100, FSRS retrievability across its cards
+  due_count: number;
+  last_studied_at: string | null;
+}
+
+interface EpisodeSummary {
+  id: number;
+  source: "spotify" | "youtube" | "rss";
+  title: string; show_name: string | null;
+  image_url: string | null;
+  duration_s: number | null;
+  release_date: string | null;                      // YYYY-MM-DD
+  listened: "played" | "in_progress" | "unknown";
+  subject: { id: number; name: string; color: string } | null;
+  best_score: number | null; last_score: number | null; grade: string | null;
+  quiz_status: "none" | "generating" | "ready" | "failed";
+  active_job_id: number | null;
+  url: string | null;                               // open in Spotify / YouTube
+}
+
+interface Guide {
+  summary: string;                                  // 3–6 sentences
+  key_ideas: { title: string; detail: string }[];   // 4–8
+  glossary: { term: string; definition: string }[];
+  takeaways: string[];                              // actionable / memorable lines
+}
+
+interface EpisodeDetail extends EpisodeSummary {
+  description: string | null;
+  topics: string[];
+  guide: Guide | null;
+  transcript: { source: string; word_count: number } | null;
+  quizzes: { id: number; kind: string; status: string; question_count: number; created_at: string }[];
+  attempts: { id: number; quiz_id: number; score_pct: number; correct: number; total: number; finished_at: string }[];
+  card_stats: { total: number; due: number; retention: number | null };
+}
+
+interface Question {                                // as sent to the player (no answers)
+  id: number; type: QType; tier: Tier; concept: string;
+  prompt: string;
+  choices: string[] | null;                         // mcq only, 4 options
+  episode: { id: number; title: string; image_url: string | null; show_name: string | null };
+}
+
+interface Job {
+  id: number; kind: "quiz" | "import" | "sync";
+  status: "queued" | "running" | "done" | "failed";
+  stage: string;                                    // "transcript" | "reading" | "writing" | "saving" | ...
+  progress: number;                                 // 0–100
+  message: string;                                  // human readable, e.g. "Found YouTube captions (41,203 words)"
+  episode_id: number | null; quiz_id: number | null;
+  error: string | null;
+  created_at: string; updated_at: string;
+}
+```
+
+## Home & profile
+
+`GET /api/home` →
+```ts
+{
+  greeting: string;                                 // "Good evening"
+  streak_days: number; studied_today: boolean;
+  daily_goal: number; done_today: number;           // questions answered today vs goal
+  due_count: number;                                // review cards due now
+  spotify_connected: boolean;
+  recent: EpisodeSummary[];                         // recently listened (Spotify) or added, max 12
+  continue_learning: EpisodeSummary[];              // quizzed episodes with low score or due cards
+  subjects: Subject[];
+  active_jobs: Job[];
+}
+```
+
+`GET /api/stats` →
+```ts
+{
+  streak_days: number; longest_streak: number;
+  total_answers: number; accuracy: number | null;   // 0–100
+  by_tier: Record<Tier, { correct: number; total: number }>;
+  calibration: { confidence: 1 | 2 | 3; accuracy: number | null; n: number }[];
+  activity: { date: string; answers: number }[];    // last 84 days, for a heatmap
+  score_history: { date: string; score_pct: number; episode_title: string; subject: string | null }[];
+}
+```
+
+## Settings
+
+`GET /api/settings` / `PUT /api/settings` (partial update) →
+```ts
+{
+  ai_provider: "claude_cli" | "anthropic_api";
+  model: string;                                    // "opus" default
+  anthropic_api_key_set: boolean;                   // PUT accepts anthropic_api_key: string
+  daily_goal: number;                               // questions/day, default 20
+  reminder_enabled: boolean; reminder_time: string; // "19:30"
+  timezone: string;                                 // IANA, default "America/Chicago"
+  questions_per_quiz: number | null;                // null = scale with episode length
+  spotify_configured: boolean;                      // client id/secret present in env
+  spotify_connected: boolean; spotify_user: { display_name: string; image_url: string | null } | null;
+  push_public_key: string;
+  whisper_available: boolean;
+}
+```
+
+## Spotify
+
+- `GET /api/spotify/login` → 302 to Spotify authorize.
+- `GET /api/spotify/callback?code&state` → 302 to `/?spotify=connected` (or `?spotify=error`).
+- `POST /api/spotify/sync` → `Job` (kind `sync`): pulls listening history into `episodes`.
+- `POST /api/spotify/disconnect` → `{ ok: true }`.
+
+## Episodes & adding content
+
+- `GET /api/episodes?filter=all|quizzed|unquizzed&subject_id=&q=` → `EpisodeSummary[]`
+- `GET /api/episodes/{id}` → `EpisodeDetail`
+- `PATCH /api/episodes/{id}` `{ subject_id?: number, subject_name?: string }` → `EpisodeDetail` (subject_name creates the subject if new)
+- `DELETE /api/episodes/{id}` → `{ ok: true }`
+- `GET /api/episodes/{id}/transcript` → `{ source: string; segments: { start: number; text: string }[] }`
+- `POST /api/episodes/{id}/quiz` `{ question_count?: number, focus?: string }` → `Job` — fetches the transcript if missing, then generates a quiz (also sets subject/topics/guide on the first run). If a quiz already exists, generates a fresh set avoiding earlier questions.
+- `POST /api/import/youtube` `{ url: string, make_quiz?: boolean (default true) }` → `{ episode: EpisodeSummary, job: Job | null }`
+- `GET /api/search/podcasts?q=` → `{ itunes_id: number, title: string, publisher: string, image_url: string, feed_url: string }[]`
+- `GET /api/search/episodes?feed_url=` → `{ guid: string, title: string, release_date: string, duration_s: number | null, image_url: string | null, has_transcript: boolean }[]`
+- `POST /api/import/rss` `{ feed_url: string, guid: string, make_quiz?: boolean }` → `{ episode: EpisodeSummary, job: Job | null }`
+
+## Jobs
+
+- `GET /api/jobs/{id}` → `Job`
+- `GET /api/jobs?active=true` → `Job[]`
+
+## Quizzes & attempts
+
+- `GET /api/quizzes/{id}` → `{ id, kind, status, episode: EpisodeSummary | null, questions: Question[] }`
+- `POST /api/quizzes/{id}/attempts` → `{ attempt_id: number, questions: Question[] }`
+  (body optional `{ only_missed_from?: attempt_id }` to retake just the misses)
+- `POST /api/attempts/{id}/answer` `{ question_id, response: string | number, confidence: 1|2|3, time_ms: number }` →
+  ```ts
+  {
+    question_id: number;
+    correct: boolean | null;          // null = short answer awaiting self-grade
+    score: number | null;             // 1, 0 (mcq) | null until self-graded
+    answer_index: number | null;      // mcq correct choice
+    answer_text: string;              // model answer / correct choice text
+    key_points: string[];             // short answer rubric
+    explanation: string;
+    quote: string | null; timestamp_s: number | null;
+  }
+  ```
+- `POST /api/attempts/{id}/self-grade` `{ question_id, score: 0 | 0.5 | 1 }` → `{ ok: true }`
+- `POST /api/attempts/{id}/finish` →
+  ```ts
+  {
+    attempt_id: number; quiz_id: number; score_pct: number; correct: number; total: number;
+    grade: string;
+    by_tier: Record<Tier, { correct: number; total: number }>;
+    missed: { question_id: number; prompt: string; answer_text: string; explanation: string; timestamp_s: number | null }[];
+    overconfident: number;            // high-confidence misses (prioritised in review)
+    next_review_at: string | null;
+    subject: Subject | null;          // updated grade
+    streak_days: number;
+  }
+  ```
+- `GET /api/attempts/{id}` → same shape as finish.
+
+Answering any question (episode quiz or review) updates that question's FSRS card.
+
+## Review (spaced repetition)
+
+- `GET /api/review/summary` → `{ due_count: number; due_by_subject: { subject: Subject; due: number }[]; next_due_at: string | null; new_cards: number }`
+- `POST /api/review/session` `{ limit?: number (default 20), subject_id?: number }` → `{ quiz_id, attempt_id, questions: Question[] }` — interleaved across episodes/subjects, high-confidence misses first, then most overdue.
+
+## Subjects
+
+- `GET /api/subjects` → `Subject[]`
+- `GET /api/subjects/{id}` → `Subject & { episodes: EpisodeSummary[]; score_history: { date: string; score_pct: number }[] }`
+- `POST /api/subjects` `{ name, color? }` → `Subject`
+- `PATCH /api/subjects/{id}` `{ name?, color? }` → `Subject`
+- `POST /api/subjects/{id}/merge` `{ into_id }` → `{ ok: true }`
+
+## Push notifications
+
+- `POST /api/push/subscribe` `{ endpoint, keys: { p256dh, auth } }` → `{ ok: true }`
+- `POST /api/push/unsubscribe` `{ endpoint }` → `{ ok: true }`
+- `POST /api/push/test` → `{ sent: number }`

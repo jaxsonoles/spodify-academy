@@ -1,0 +1,169 @@
+import dataclasses
+import json
+import os
+import random
+import stat
+from collections import Counter
+
+import pytest
+
+from academy.ai import provider as provider_mod
+from academy.ai.prompts import QUIZ_SCHEMA, SYSTEM_PROMPT, build_prompt
+from academy.ai.quizgen import QuizGenError, format_transcript, mix, question_count, validate_output
+
+STUDIES = ("Whitehall II", "Framingham", "Nurses' Health", "UK Biobank")
+
+
+def mcq(prompt="Which study did the guest cite?", choices=STUDIES, answer_index=0, **kw):
+    q = {"type": "mcq", "tier": "detail", "concept": "cited study", "prompt": prompt, "choices": list(choices),
+         "answer_index": answer_index, "answer_text": dict(enumerate(choices)).get(answer_index, ""), "key_points": [],
+         "explanation": "Because.", "quote": "\"we looked at Whitehall\"", "timestamp_s": 754}
+    q.update(kw)
+    return q
+
+
+def short(prompt="Why does caffeine mask sleepiness?", **kw):
+    q = {"type": "short", "tier": "deep", "concept": "adenosine", "prompt": prompt, "choices": [], "answer_index": -1,
+         "answer_text": "It blocks adenosine receptors.", "key_points": ["blocks receptors", "adenosine builds up"],
+         "explanation": "Because.", "quote": "blocks the receptor", "timestamp_s": 120}
+    q.update(kw)
+    return q
+
+
+def raw(questions):
+    return {"subject": {"name": "Neuroscience"}, "topics": ["sleep", "caffeine", "sleep"],
+            "guide": {"summary": "S.", "key_ideas": [{"title": "T", "detail": "D"}, {"title": "", "detail": "x"}],
+                      "glossary": [{"term": "Adenosine", "definition": "A molecule."}], "takeaways": ["Sleep more."]},
+            "questions": questions}
+
+
+def test_question_count_scales_and_clamps():
+    assert question_count(10 * 60, 0) == 10          # short episode → floor
+    assert question_count(64 * 60, 0) == 14          # 64/8 + 6
+    assert question_count(5 * 3600, 0) == 30         # long episode → ceiling
+    assert question_count(None, 150 * 64) == 14      # duration estimated from words
+    assert question_count(60 * 60, 0, override=7) == 7
+
+
+def test_mix_targets_add_up():
+    m = mix(20)
+    assert m["core"] + m["detail"] + m["deep"] == 20
+    assert m["mcq"] + m["short"] == 20
+    assert (m["core"], m["detail"], m["deep"], m["mcq"]) == (7, 8, 5, 14)
+
+
+def test_validation_drops_malformed_and_keeps_good():
+    out = validate_output(raw([
+        mcq(),
+        mcq(prompt="Three choices?", choices=("a", "b", "c")),
+        mcq(prompt="Bad index?", answer_index=7),
+        mcq(prompt="Cop-out?", choices=("x", "y", "z", "All of the above")),
+        mcq(prompt="Dupes?", choices=("same", "Same", "b", "c")),
+        {"type": "essay", "prompt": "nope"},
+        short(),
+        short(prompt="Empty answer?", answer_text=""),
+        "garbage",
+    ]))
+    assert [q["prompt"] for q in out.questions] == [
+        "Which study did the guest cite?", "Why does caffeine mask sleepiness?"]
+    assert out.subject == "Neuroscience"
+    assert out.topics == ["sleep", "caffeine"]
+    assert out.guide["key_ideas"] == [{"title": "T", "detail": "D"}]
+    m, s = out.questions
+    assert m["quote"] == "we looked at Whitehall"
+    assert s["choices"] is None and s["answer_index"] is None and s["key_points"]
+
+
+def test_mcq_choices_are_shuffled_and_answer_index_follows():
+    positions = Counter()
+    rng = random.Random(7)
+    for _ in range(200):
+        q = validate_output(raw([mcq()]), rng=rng).questions[0]
+        assert q["choices"][q["answer_index"]] == "Whitehall II" == q["answer_text"]
+        positions[q["answer_index"]] += 1
+    assert set(positions) == {0, 1, 2, 3} and min(positions.values()) > 25
+
+
+def test_letter_prefixes_are_stripped():
+    q = validate_output(raw([mcq(choices=("A) one", "B) two", "C) three", "D) four"))])).questions[0]
+    assert sorted(q["choices"]) == ["four", "one", "three", "two"]
+
+
+def test_previous_prompts_are_not_repeated():
+    out = validate_output(raw([mcq(), short()]), avoid_prompts=["which study did the guest cite"])
+    assert [q["type"] for q in out.questions] == ["short"]
+
+
+def test_nothing_usable_raises():
+    with pytest.raises(QuizGenError):
+        validate_output(raw([mcq(choices=("a", "b"))]))
+
+
+def test_format_transcript_timestamps_and_sampling():
+    segs = [{"start": i * 10.0, "text": f"word{i} " * 20} for i in range(800)]  # ~2.2 h
+    text, sampled = format_transcript(segs)
+    assert not sampled and text.startswith("[0:00] ") and "[1:00:00]" in text
+    small, sampled = format_transcript(segs, max_chars=len(text) // 4)
+    assert sampled and "[...]" in small and len(small) < len(text) // 3
+    assert "[2:13:00]" in small or "[2:10:00]" in small  # the end is still represented
+
+
+def test_prompt_includes_task_and_retake_context():
+    p = build_prompt(transcript="[0:00] hi", transcript_source="youtube", word_count=2, sampled=False, title="Ep",
+                     show_name="Show", duration_s=3700, release_date="2024-01-01", description="notes",
+                     existing_subjects=["History"], counts=mix(12), focus="the sleep part",
+                     avoid_prompts=["Old question?"])
+    assert p.index("<transcript") < p.index("<task>")
+    assert "Write exactly 12 questions" in p and "- History" in p and "Old question?" in p and "sleep part" in p
+    assert "sponsor" in SYSTEM_PROMPT and QUIZ_SCHEMA["properties"]["questions"]["type"] == "array"
+
+
+def _fake_claude(tmp_path, envelope: dict, exit_code: int = 0):
+    """A stand-in `claude` binary that records its stdin/env and prints an envelope."""
+    script = tmp_path / "claude"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"cat > {tmp_path}/stdin.txt\n"
+        f"env > {tmp_path}/env.txt\n"
+        f"printf '%s\\n' \"$@\" > {tmp_path}/args.txt\n"
+        f"printf '%s\\n' '{json.dumps(envelope)}'\n"
+        f"exit {exit_code}\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script)
+
+
+def test_cli_provider_uses_structured_output_and_stdin(tmp_path, monkeypatch, fresh_db):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-leak")
+    binary = _fake_claude(tmp_path, {"is_error": False, "result": "", "structured_output": {"ok": 1}})
+    p = provider_mod.ClaudeCLIProvider("opus", claude_bin=binary)
+    assert p.generate_json("sys", "x" * 300_000, {"type": "object"}) == {"ok": 1}
+    assert len((tmp_path / "stdin.txt").read_text()) == 300_000
+    assert "ANTHROPIC_API_KEY" not in (tmp_path / "env.txt").read_text()
+    args = (tmp_path / "args.txt").read_text().splitlines()
+    assert "--json-schema" in args and "--strict-mcp-config" in args and "--max-turns" not in args
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-should-not-leak"
+
+
+def test_cli_provider_falls_back_to_result_text(tmp_path, fresh_db):
+    binary = _fake_claude(tmp_path, {"is_error": False, "result": "```json\n{\"a\": 2}\n```"})
+    assert provider_mod.ClaudeCLIProvider("opus", claude_bin=binary).generate_json("s", "p", {}) == {"a": 2}
+
+
+def test_cli_provider_reports_errors(tmp_path, fresh_db):
+    binary = _fake_claude(tmp_path, {"is_error": True, "result": "Not logged in"}, exit_code=1)
+    with pytest.raises(provider_mod.AIError, match="Not logged in"):
+        provider_mod.ClaudeCLIProvider("opus", claude_bin=binary).generate_json("s", "p", {})
+
+
+def test_provider_selection(fresh_db, monkeypatch):
+    from academy.db import set_setting
+
+    assert isinstance(provider_mod.get_provider(), provider_mod.ClaudeCLIProvider)
+    monkeypatch.setattr(provider_mod, "settings", dataclasses.replace(provider_mod.settings, anthropic_api_key=""))
+    set_setting("ai_provider", "anthropic_api")
+    assert isinstance(provider_mod.get_provider(), provider_mod.ClaudeCLIProvider)  # no key → CLI
+    set_setting("anthropic_api_key", "sk-test")
+    set_setting("model", "sonnet")
+    p = provider_mod.get_provider()
+    assert isinstance(p, provider_mod.AnthropicAPIProvider) and p.model == "claude-sonnet-5-5"
