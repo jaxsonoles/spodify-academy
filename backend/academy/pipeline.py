@@ -53,7 +53,7 @@ def make_quiz(ctx: JobContext, episode_id: int, *, requested: int | None = None,
 
     # Half-heard episode: quiz only what was heard (Spotify's resume point).
     segments, heard_until, duration = transcript["segments"], None, episode["duration_s"]
-    if episode["listened"] == "in_progress" and episode["resume_s"]:
+    if episode["listened"] == "in_progress" and episode["resume_s"] is not None:
         heard_until = episode["resume_s"]
         segments = heard_segments(segments, heard_until)
         if heard_until < MIN_HEARD_S or not segments:

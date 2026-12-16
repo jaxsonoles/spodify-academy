@@ -52,3 +52,23 @@ def test_normalize_date():
     assert library.normalize_date("2024") == "2024-01-01"
     assert library.normalize_date("2024-05-07T00:00:00Z") == "2024-05-07"
     assert library.normalize_date(None) is None
+
+
+def test_failed_migration_rolls_back_ddl_and_user_version(fresh_db, monkeypatch):
+    import pytest
+
+    base_version = max(db.MIGRATIONS)
+    bad_version = base_version + 1
+    bad_migrations = {
+        **db.MIGRATIONS,
+        bad_version: """
+            ALTER TABLE cards ADD COLUMN rollback_probe INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE nonexistent_table ADD COLUMN boom INTEGER;
+        """,
+    }
+    monkeypatch.setattr(db, "MIGRATIONS", bad_migrations)
+    with pytest.raises(sqlite3.OperationalError):
+        db.init_db()
+    with db.tx() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == base_version
+        assert "rollback_probe" not in {r[1] for r in conn.execute("PRAGMA table_info(cards)")}

@@ -51,14 +51,16 @@ def get_subject(subject_id: int) -> dict:
 
 
 class SubjectCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    name: str = Field(max_length=60)
     color: HexColor | None = None
 
 
 @router.post("/subjects")
 def create_subject(body: SubjectCreate) -> dict:
+    name = " ".join(body.name.split())
+    if not name:
+        raise HTTPException(400, "Subject name can't be blank.")
     with tx() as conn:
-        name = " ".join(body.name.split())
         if conn.execute("SELECT 1 FROM subjects WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
             raise HTTPException(409, f"There's already a subject called {name}.")
         subject_id = library.create_subject(conn, name, body.color)
@@ -66,7 +68,7 @@ def create_subject(body: SubjectCreate) -> dict:
 
 
 class SubjectPatch(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=60)
+    name: str | None = Field(default=None, max_length=60)
     color: HexColor | None = None
 
 
@@ -76,6 +78,8 @@ def patch_subject(subject_id: int, body: SubjectPatch) -> dict:
         _subject_or_404(conn, subject_id)
         if body.name is not None:
             name = " ".join(body.name.split())
+            if not name:
+                raise HTTPException(400, "Subject name can't be blank.")
             clash = conn.execute("SELECT id FROM subjects WHERE name = ? COLLATE NOCASE AND id != ?",
                                  (name, subject_id)).fetchone()
             if clash:

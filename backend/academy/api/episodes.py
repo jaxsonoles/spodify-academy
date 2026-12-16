@@ -48,8 +48,11 @@ class EpisodePatch(BaseModel):
 def patch_episode(episode_id: int, body: EpisodePatch) -> dict:
     with tx() as conn:
         library.get_episode(conn, episode_id)
-        if body.subject_name and body.subject_name.strip():
-            subject_id = library.find_or_create_subject(conn, body.subject_name)
+        if body.subject_name is not None:
+            name = " ".join(body.subject_name.split())
+            if not name:
+                raise HTTPException(400, "Subject name can't be blank.")
+            subject_id = library.find_or_create_subject(conn, name)
         elif body.subject_id is not None:
             if not conn.execute("SELECT 1 FROM subjects WHERE id = ?", (body.subject_id,)).fetchone():
                 raise HTTPException(404, f"Subject {body.subject_id} not found.")

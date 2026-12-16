@@ -45,10 +45,12 @@ def connect() -> sqlite3.Connection:
 
 
 @contextmanager
-def tx() -> Iterator[sqlite3.Connection]:
+def tx(*, immediate: bool = False) -> Iterator[sqlite3.Connection]:
     """A connection that commits on success and rolls back on error."""
     conn = connect()
     try:
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -82,19 +84,58 @@ def set_setting(key: str, value: Any) -> None:
             )
 
 
+def _split_sql(sql: str) -> list[str]:
+    """Split a SQL script into individual statements using SQLite's own lexer."""
+    stmts: list[str] = []
+    buf = ""
+    for line in sql.splitlines(keepends=True):
+        pos = 0
+        while pos < len(line):
+            semi = line.find(";", pos)
+            if semi == -1:
+                buf += line[pos:]
+                break
+            buf += line[pos : semi + 1]
+            pos = semi + 1
+            if sqlite3.complete_statement(buf):
+                stmt = buf.strip()
+                if stmt:
+                    stmts.append(stmt)
+                buf = ""
+    tail = buf.strip()
+    if tail and not all(not ln.strip() or ln.strip().startswith("--") for ln in tail.splitlines()):
+        stmts.append(tail)
+    return stmts
+
+
+def _apply_migration(conn: sqlite3.Connection, sql: str, target: int) -> None:
+    """Apply DDL statements and bump PRAGMA user_version atomically."""
+    stmts = _split_sql(sql)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] >= target:
+            conn.rollback()
+            return
+        for stmt in stmts:
+            conn.execute(stmt)
+        conn.execute(f"PRAGMA user_version = {int(target)}")
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+
+
 def init_db() -> None:
     """Create or upgrade the schema. Idempotent; called at app startup."""
     conn = connect()
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 1:
-            conn.executescript(SCHEMA_PATH.read_text())
-            conn.execute("PRAGMA user_version = 1")
+            _apply_migration(conn, SCHEMA_PATH.read_text(), 1)
             version = 1
         for target in sorted(v for v in MIGRATIONS if v > version):
-            conn.executescript(MIGRATIONS[target])
-            conn.execute(f"PRAGMA user_version = {target}")
-        conn.commit()
+            _apply_migration(conn, MIGRATIONS[target], target)
     finally:
         conn.close()
 

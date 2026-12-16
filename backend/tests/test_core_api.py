@@ -424,6 +424,11 @@ def test_half_heard_episode_is_quizzed_only_up_to_the_resume_point(app_env):
     job = wait_job(c, c.post(f"/api/episodes/{eid}/quiz").json()["id"])
     assert job["status"] == "failed" and "only heard 2 min" in job["error"]
 
+    with tx() as conn:
+        conn.execute("UPDATE episodes SET resume_s = 0 WHERE id = ?", (eid,))
+    job = wait_job(c, c.post(f"/api/episodes/{eid}/quiz").json()["id"])
+    assert job["status"] == "failed" and "only heard 0 min" in job["error"]
+
 
 def test_missing_transcript_fails_job_readably(app_env):
     c = app_env.client
@@ -859,3 +864,173 @@ def test_review_attempt_result_episode_is_null(app_env):
     finished = c.post(f"/api/attempts/{session['attempt_id']}/finish").json()
     assert finished["episode"] is None
     assert c.get(f"/api/attempts/{session['attempt_id']}").json()["episode"] is None
+
+
+def test_pending_short_answer_updates_in_place_and_late_self_grade_rejected(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    short = next(q for q in qs if q["type"] == "short")
+
+    # Answering a short question twice before self-grading updates the pending row in place.
+    first = c.post(f"/api/attempts/{aid}/answer", json={
+        "question_id": short["id"], "response": "first draft", "confidence": 1, "time_ms": 100,
+    }).json()
+    assert first["repeat"] is False and first["score"] is None
+    second = c.post(f"/api/attempts/{aid}/answer", json={
+        "question_id": short["id"], "response": "better draft", "confidence": 3, "time_ms": 200,
+    }).json()
+    assert second["repeat"] is False and second["score"] is None
+    assert _card(short["id"])["reps"] == 0
+    with tx() as conn:
+        row = conn.execute(
+            "SELECT response, score, confidence, repeat_at, repeat_response FROM answers "
+            "WHERE attempt_id = ? AND question_id = ?", (aid, short["id"]),
+        ).fetchone()
+    assert row["response"] == "better draft" and row["score"] is None and row["confidence"] == 3
+    assert row["repeat_at"] is None and row["repeat_response"] is None
+
+    # Grade once (missed), then finish BEFORE the re-ask.
+    assert c.post(f"/api/attempts/{aid}/self-grade",
+                  json={"question_id": short["id"], "key_points_hit": []}).json() == {"ok": True, "score": 0.0}
+    assert _card(short["id"])["reps"] == 1
+    finished = c.post(f"/api/attempts/{aid}/finish").json()
+    assert finished["correct"] == 0 and finished["repeat_fixed"] == 0
+
+    # Non-repeat self-grade after finish is rejected with 409.
+    assert c.post(f"/api/attempts/{aid}/self-grade",
+                  json={"question_id": short["id"], "score": 1}).status_code == 409
+    assert _card(short["id"])["reps"] == 1
+
+    # Re-ask answer + re-ask self-grade ARE allowed after finish and update repeat_score only.
+    reask = c.post(f"/api/attempts/{aid}/answer", json={
+        "question_id": short["id"], "response": "blocks adenosine receptors", "confidence": 2, "time_ms": 50,
+    }).json()
+    assert reask["repeat"] is True and reask["score"] is None
+    regrade = c.post(f"/api/attempts/{aid}/self-grade",
+                     json={"question_id": short["id"], "key_points_hit": [0]}).json()
+    assert regrade == {"ok": True, "score": 1.0, "repeat": True}
+    assert _card(short["id"])["reps"] == 1  # FSRS untouched by repeat
+
+    after = c.get(f"/api/attempts/{aid}").json()
+    assert after["correct"] == 0 and after["score_pct"] == 0.0
+    assert after["repeat_fixed"] == 1
+    missed_short = next(m for m in after["missed"] if m["question_id"] == short["id"])
+    assert missed_short["repeat_score"] == 1.0
+
+    # Unfinished pending short answer left ungraded at finish rejects both late answer and late self-grade with 409.
+    start2 = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid2 = start2["attempt_id"]
+    c.post(f"/api/attempts/{aid2}/answer", json={
+        "question_id": short["id"], "response": "ungraded", "confidence": 2, "time_ms": 10,
+    })
+    c.post(f"/api/attempts/{aid2}/finish")
+    assert c.post(f"/api/attempts/{aid2}/answer", json={
+        "question_id": short["id"], "response": "too late", "confidence": 2, "time_ms": 10,
+    }).status_code == 409
+    assert c.post(f"/api/attempts/{aid2}/self-grade",
+                  json={"question_id": short["id"], "score": 1}).status_code == 409
+    assert _card(short["id"])["reps"] == 1
+
+
+def test_concurrent_answer_and_self_grade_record_fsrs_at_most_once(app_env):
+    from concurrent.futures import ThreadPoolExecutor
+
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    mcq = next(q for q in qs if q["type"] == "mcq")
+    short = next(q for q in qs if q["type"] == "short")
+    key = answer_key(mcq["id"])
+
+    def submit_mcq(_):
+        return c.post(f"/api/attempts/{aid}/answer", json={
+            "question_id": mcq["id"], "response": key, "confidence": 2, "time_ms": 10,
+        })
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        resps = list(pool.map(submit_mcq, range(4)))
+    assert all(r.status_code == 200 for r in resps)
+    assert sum(1 for r in resps if not r.json()["repeat"]) == 1
+    assert _card(mcq["id"])["reps"] == 1
+
+    # Seed short answer, then concurrently self-grade it.
+    c.post(f"/api/attempts/{aid}/answer", json={
+        "question_id": short["id"], "response": "answer", "confidence": 2, "time_ms": 10,
+    })
+
+    def grade_short(_):
+        return c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": short["id"], "score": 1})
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        gresps = list(pool.map(grade_short, range(4)))
+    assert all(r.status_code == 200 for r in gresps)
+    assert _card(short["id"])["reps"] == 1
+
+
+def test_finished_attempt_and_retake_missed_handle_deleted_questions(app_env):
+    c = app_env.client
+    now = "2026-01-01T00:00:00Z"
+    with tx() as conn:
+        ep1 = conn.execute(
+            "INSERT INTO episodes(source, title, created_at, updated_at) VALUES ('youtube', 'Ep 1', ?, ?)", (now, now)
+        ).lastrowid
+        ep2 = conn.execute(
+            "INSERT INTO episodes(source, title, created_at, updated_at) VALUES ('youtube', 'Ep 2', ?, ?)", (now, now)
+        ).lastrowid
+        q1 = conn.execute(
+            "INSERT INTO questions(episode_id, type, tier, prompt, choices, answer_index, answer_text, created_at) "
+            "VALUES (?, 'mcq', 'core', 'Q1', '[\"a\",\"b\",\"c\",\"d\"]', 0, 'a', ?)", (ep1, now)
+        ).lastrowid
+        q2 = conn.execute(
+            "INSERT INTO questions(episode_id, type, tier, prompt, choices, answer_index, answer_text, created_at) "
+            "VALUES (?, 'mcq', 'core', 'Q2', '[\"a\",\"b\",\"c\",\"d\"]', 0, 'a', ?)", (ep1, now)
+        ).lastrowid
+        q3 = conn.execute(
+            "INSERT INTO questions(episode_id, type, tier, prompt, choices, answer_index, answer_text, created_at) "
+            "VALUES (?, 'mcq', 'core', 'Q3', '[\"a\",\"b\",\"c\",\"d\"]', 0, 'a', ?)", (ep2, now)
+        ).lastrowid
+        rz = conn.execute("INSERT INTO quizzes(kind, created_at) VALUES ('review', ?)", (now,)).lastrowid
+        for pos, qid in enumerate((q1, q2, q3)):
+            conn.execute("INSERT INTO quiz_items(quiz_id, question_id, position) VALUES (?, ?, ?)", (rz, qid, pos))
+
+    aid = c.post(f"/api/quizzes/{rz}/attempts").json()["attempt_id"]
+    # Get q1 right, miss q2 (ep1) and q3 (ep2).
+    c.post(f"/api/attempts/{aid}/answer", json={"question_id": q1, "response": 0, "confidence": 2, "time_ms": 1})
+    c.post(f"/api/attempts/{aid}/answer", json={"question_id": q2, "response": 1, "confidence": 2, "time_ms": 1})
+    c.post(f"/api/attempts/{aid}/answer", json={"question_id": q3, "response": 1, "confidence": 2, "time_ms": 1})
+    before = c.post(f"/api/attempts/{aid}/finish").json()
+    assert (before["correct"], before["total"], before["score_pct"]) == (1.0, 3, 33.3)
+
+    # Deleting ep1 removes q1 and q2 (and their answers), but finished attempt keeps stored totals.
+    assert c.delete(f"/api/episodes/{ep1}").status_code == 200
+    after = c.get(f"/api/attempts/{aid}").json()
+    assert (after["correct"], after["total"], after["score_pct"]) == (1.0, 3, 33.3)
+
+    # Retaking misses filters out deleted q2 and only includes surviving q3.
+    retake = c.post(f"/api/quizzes/{rz}/attempts", json={"only_missed_from": aid}).json()
+    assert [q["id"] for q in retake["questions"]] == [q3]
+    with tx() as conn:
+        stored_qids = conn.execute("SELECT question_ids FROM attempts WHERE id = ?", (retake["attempt_id"],)).fetchone()[0]
+    assert stored_qids == f"[{q3}]"
+
+    # If the only remaining missed question is also deleted, retake returns 400 (no empty attempt inserted).
+    with tx() as conn:
+        conn.execute("DELETE FROM questions WHERE id = ?", (q3,))
+    assert c.post(f"/api/quizzes/{rz}/attempts", json={"only_missed_from": aid}).status_code == 400
+
+
+def test_blank_subject_names_rejected_with_400(app_env):
+    c = app_env.client
+    assert c.post("/api/subjects", json={"name": "   "}).status_code == 400
+    assert c.post("/api/subjects", json={"name": ""}).status_code == 400
+    s = c.post("/api/subjects", json={"name": "History"}).json()
+    assert c.patch(f"/api/subjects/{s['id']}", json={"name": " \t\n "}).status_code == 400
+    assert c.patch(f"/api/subjects/{s['id']}", json={"name": ""}).status_code == 400
+
+    ep = c.post("/api/import/youtube", json={"url": f"https://youtu.be/{VIDEO_ID}", "make_quiz": False}).json()["episode"]
+    assert c.patch(f"/api/episodes/{ep['id']}", json={"subject_name": "   "}).status_code == 400
+    assert c.patch(f"/api/episodes/{ep['id']}", json={"subject_name": ""}).status_code == 400
+    assert c.patch(f"/api/episodes/{ep['id']}", json={"subject_name": "  ", "subject_id": s["id"]}).status_code == 400

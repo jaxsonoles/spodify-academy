@@ -185,7 +185,7 @@ def build_prompt(
         f"Types: about {counts['mcq']} mcq and {counts['short']} short, mixed across the tiers.",
         "Also write the study guide, the subject and the topics.",
     ]
-    if heard_until_s:
+    if heard_until_s is not None:
         task.append(
             f"The student has only listened up to {_clock(heard_until_s)} of this episode, so the transcript stops "
             "there. Quiz only that part, and write the study guide about that part too; never mention or hint at "

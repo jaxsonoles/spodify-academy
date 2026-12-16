@@ -70,7 +70,11 @@ def start_attempt(quiz_id: int, body: AttemptRequest | None = None) -> dict:
             if prev["quiz_id"] != quiz_id:
                 raise HTTPException(400, "That attempt belongs to a different quiz.")
             prev_qids, answers, _, _ = score_attempt(conn, prev)
-            qids = [q for q in prev_qids if q not in answers or (answers[q]["score"] or 0) < 1]
+            existing_qs = set(questions_by_id(conn, prev_qids))
+            qids = [
+                q for q in prev_qids
+                if q in existing_qs and (q not in answers or (answers[q]["score"] or 0) < 1)
+            ]
             if not qids:
                 raise HTTPException(400, "Nothing to retake — every answer in that attempt was right.")
         if not qids:
@@ -89,9 +93,11 @@ class AnswerRequest(BaseModel):
 @router.post("/attempts/{attempt_id}/answer")
 def answer(attempt_id: int, body: AnswerRequest) -> dict:
     """Grade an answer. The first answer to a question in an attempt is the one that
-    counts (score + FSRS). A second call is an end-of-session re-ask: it gets feedback
-    and is stored beside the first, but changes nothing (`repeat: true`)."""
-    with tx() as conn:
+    counts (score + FSRS). A second call after a score is recorded is an end-of-session
+    re-ask: it gets feedback and is stored beside the first, but changes nothing (`repeat: true`).
+    A repeat submission while a short answer still has `score IS NULL` updates the pending
+    first-pass row in place instead."""
+    with tx(immediate=True) as conn:
         attempt = get_attempt(conn, attempt_id)
         if body.question_id not in loads(attempt["question_ids"], []):
             raise HTTPException(400, "That question isn't part of this attempt.")
@@ -99,19 +105,32 @@ def answer(attempt_id: int, body: AnswerRequest) -> dict:
         if q is None:
             raise NotFound("That question no longer exists (its episode was deleted).")
         score = _grade(q, body.response)
-        existing = conn.execute("SELECT id FROM answers WHERE attempt_id = ? AND question_id = ?",
-                                (attempt_id, body.question_id)).fetchone()
-        if existing:
-            conn.execute("UPDATE answers SET repeat_response = ?, repeat_score = ?, repeat_at = ? WHERE id = ?",
-                         (str(body.response), score, now_iso(), existing["id"]))
+        existing = conn.execute(
+            "SELECT id, score FROM answers WHERE attempt_id = ? AND question_id = ?",
+            (attempt_id, body.question_id),
+        ).fetchone()
+        if existing and existing["score"] is not None:
+            conn.execute(
+                "UPDATE answers SET repeat_response = ?, repeat_score = ?, repeat_at = ? WHERE id = ?",
+                (str(body.response), score, now_iso(), existing["id"]),
+            )
             return {**feedback(q, score), "repeat": True}
         if attempt["finished_at"]:
             raise HTTPException(409, "This attempt is already finished.")
-        conn.execute(
-            "INSERT INTO answers(attempt_id, question_id, response, score, confidence, time_ms, answered_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (attempt_id, q["id"], str(body.response), score, body.confidence, body.time_ms, now_iso()),
-        )
+        if existing:
+            cur = conn.execute(
+                "UPDATE answers SET response = ?, score = ?, confidence = ?, time_ms = ?, answered_at = ? "
+                "WHERE id = ? AND score IS NULL",
+                (str(body.response), score, body.confidence, body.time_ms, now_iso(), existing["id"]),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(409, "This answer was already graded.")
+        else:
+            conn.execute(
+                "INSERT INTO answers(attempt_id, question_id, response, score, confidence, time_ms, answered_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (attempt_id, q["id"], str(body.response), score, body.confidence, body.time_ms, now_iso()),
+            )
         if score is not None:
             srs.record_review(conn, q["id"], score, body.confidence, qtype=q["type"])
         return {**feedback(q, score), "repeat": False}
@@ -146,8 +165,8 @@ def score_from_key_points(hit: list[int], n_points: int) -> float:
 def self_grade(attempt_id: int, body: SelfGradeRequest) -> dict:
     """Grade a short answer. `key_points_hit` wins over `score` when the question has
     key points. Grading a re-ask (`repeat: true`) is stored for the record only."""
-    with tx() as conn:
-        get_attempt(conn, attempt_id)
+    with tx(immediate=True) as conn:
+        attempt = get_attempt(conn, attempt_id)
         row = conn.execute(
             "SELECT a.id, a.score, a.confidence, a.repeat_at, q.type, q.key_points FROM answers a "
             "JOIN questions q ON q.id = a.question_id WHERE a.attempt_id = ? AND a.question_id = ?",
@@ -168,9 +187,14 @@ def self_grade(attempt_id: int, body: SelfGradeRequest) -> dict:
         if row["repeat_at"]:
             conn.execute("UPDATE answers SET repeat_score = ? WHERE id = ?", (score, row["id"]))
             return {"ok": True, "score": score, "repeat": True}
-        conn.execute("UPDATE answers SET score = ? WHERE id = ?", (score, row["id"]))
-        if row["score"] is None:  # first grade schedules the card; a correction only fixes the score
-            srs.record_review(conn, body.question_id, score, row["confidence"], qtype="short")
+        if attempt["finished_at"]:
+            raise HTTPException(409, "This attempt is already finished.")
+        if row["score"] is None:
+            cur = conn.execute("UPDATE answers SET score = ? WHERE id = ? AND score IS NULL", (score, row["id"]))
+            if cur.rowcount == 1:  # first grade schedules the card at most once
+                srs.record_review(conn, body.question_id, score, row["confidence"], qtype="short")
+        else:
+            conn.execute("UPDATE answers SET score = ? WHERE id = ?", (score, row["id"]))
     return {"ok": True, "score": score}
 
 
@@ -190,7 +214,7 @@ def suspend_card(question_id: int, body: SuspendRequest) -> dict:
 
 @router.post("/attempts/{attempt_id}/finish")
 def finish(attempt_id: int) -> dict:
-    with tx() as conn:
+    with tx(immediate=True) as conn:
         attempt = get_attempt(conn, attempt_id)
         if not attempt["finished_at"]:
             _, _, correct, total = score_attempt(conn, attempt)

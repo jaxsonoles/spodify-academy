@@ -57,7 +57,7 @@ def mix(total: int) -> dict[str, int]:
 
 def heard_segments(segments: list[dict], resume_s: int | None) -> list[dict]:
     """The part of the transcript the listener has heard: everything before `resume_s`."""
-    if not resume_s:
+    if resume_s is None:
         return segments
     return [s for s in segments if float(s["start"]) < resume_s]
 
@@ -149,13 +149,18 @@ def validate_output(
     if not isinstance(raw, dict):
         raise QuizGenError("The AI returned something that isn't a quiz.")
 
-    seen = {_norm(p) for p in avoid_prompts}
+    seen = {k for p in avoid_prompts if (k := _norm(p))}
     questions = []
     for q in raw.get("questions") or []:
         clean = _clean_question(q, rng)
-        if clean and _norm(clean["prompt"]) not in seen:
-            seen.add(_norm(clean["prompt"]))
-            questions.append(clean)
+        if not clean:
+            continue
+        key = _norm(clean["prompt"])
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        questions.append(clean)
     if not questions:
         raise QuizGenError("The AI's quiz had no usable questions. Try generating again.")
     _warn_mcq_length_bias(questions)
@@ -328,8 +333,8 @@ class _WordIndex:
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower().replace("’", "'").replace("'", ""))
+    return re.findall(r"[^\W_]+", text.casefold().replace("’", "'").replace("'", ""))
 
 
 def _norm(prompt: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", prompt.lower()).strip()
+    return re.sub(r"[\W_]+", " ", prompt.casefold()).strip()

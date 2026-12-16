@@ -135,6 +135,7 @@ def test_prompt_includes_task_and_retake_context():
 def test_partial_listen_cuts_transcript_and_says_so():
     segs = [{"start": i * 60.0, "text": f"minute {i}"} for i in range(60)]
     assert len(heard_segments(segs, 1500)) == 25 and heard_segments(segs, None) == segs
+    assert heard_segments(segs, 0) == []
     p = build_prompt(transcript="[0:00] hi", transcript_source="youtube", word_count=2, sampled=False, title="Ep",
                      show_name=None, duration_s=3600, release_date=None, description=None, existing_subjects=[],
                      counts=mix(10), focus=None, avoid_prompts=[], heard_until_s=1500)
@@ -287,3 +288,44 @@ def test_topics_validation_drops_over_40_chars_and_trims_to_6():
         "Memory",
         "Habits",
     ]
+
+
+def test_unicode_prompts_and_quotes_are_preserved_and_deduped_accurately():
+    segs = [
+        {"start": 10.0, "text": "Мы изучили влияние кофеина на аденозиновые рецепторы мозга"},
+        {"start": 75.0, "text": "睡眠不足は海馬の記憶定着を大きく低下させると報告された"},
+    ]
+    questions = [
+        short(prompt="睡眠不足が記憶に与える影響は？"),
+        short(prompt="カフェインが眠気を抑える仕組みは？"),
+        short(prompt="睡眠不足が記憶に与える影響は!"),  # duplicate after punctuation stripping
+        short(prompt="Как кофеин влияет на аденозиновые рецепторы?",
+              quote="влияние кофеина на аденозиновые рецепторы мозга", timestamp_s=0),
+        short(prompt="Почему недосып ухудшает консолидацию памяти?"),
+        short(prompt="как кофеин влияет на аденозиновые рецепторы"),  # duplicate after casefold
+        short(prompt="???"),
+        short(prompt="!!!"),  # empty normalized key must never dedupe against another empty key
+    ]
+    out = validate_output(
+        raw(questions),
+        avoid_prompts=["既出の質問ですか？", "Старый вопрос?"],
+        segments=segs,
+    )
+    prompts = [q["prompt"] for q in out.questions]
+    assert prompts == [
+        "睡眠不足が記憶に与える影響は？",
+        "カフェインが眠気を抑える仕組みは？",
+        "Как кофеин влияет на аденозиновые рецепторы?",
+        "Почему недосып ухудшает консолидацию памяти?",
+        "???",
+        "!!!",
+    ]
+    ru_q = next(q for q in out.questions if "кофеин" in q["prompt"])
+    assert ru_q["timestamp_s"] == 10
+
+    # Non-Latin prompts in avoid_prompts are also filtered out properly.
+    filtered = validate_output(
+        raw([short(prompt="既出の質問ですか？"), short(prompt="新しい日本語の質問は？")]),
+        avoid_prompts=["既出の質問ですか"],
+    )
+    assert [q["prompt"] for q in filtered.questions] == ["新しい日本語の質問は？"]

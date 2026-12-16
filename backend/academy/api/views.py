@@ -184,8 +184,14 @@ def score_attempt(
 
 def attempt_result(conn: sqlite3.Connection, attempt_id: int) -> dict:
     attempt = get_attempt(conn, attempt_id)
-    qids, answers, correct, total = score_attempt(conn, attempt)
-    score_pct = attempt["score_pct"] if attempt["finished_at"] else percent(correct, total)
+    qids, answers, live_correct, live_total = score_attempt(conn, attempt)
+    if attempt["finished_at"]:
+        correct = attempt["correct"] if attempt["correct"] is not None else live_correct
+        total = attempt["total"] if attempt["total"] is not None else live_total
+        score_pct = attempt["score_pct"] if attempt["score_pct"] is not None else percent(correct, total)
+    else:
+        correct, total = live_correct, live_total
+        score_pct = percent(correct, total)
     questions = questions_by_id(conn, qids)
 
     by_tier = {t: {"correct": 0.0, "total": 0} for t in TIERS}
