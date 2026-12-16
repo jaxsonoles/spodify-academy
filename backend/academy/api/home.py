@@ -7,6 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter
 
 from .. import grades, jobs, spotify, srs
+from ..config import settings
 from ..db import tx
 from ..prefs import pref
 from .views import QUIZZED, episode_summaries
@@ -38,6 +39,7 @@ def home() -> dict:
             "daily_goal": pref("daily_goal"),
             "done_today": streak["done_today"],
             "due_count": srs.due_count(conn),
+            "spotify_configured": settings.spotify_configured,
             "spotify_connected": spotify.is_connected(),
             "recent": episode_summaries(conn, limit=12),
             "continue_learning": weak[:8],

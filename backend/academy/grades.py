@@ -5,7 +5,8 @@ Definitions (kept in one place so every screen agrees):
   own quizzes. "Retake my misses" attempts and review sessions don't count —
   they cover a subset of questions and would inflate the score.
 - Subject average: mean of its episodes' scores.
-- Retention: mean FSRS retrievability of cards answered at least once.
+- Retention: mean FSRS retrievability of active cards reviewed at least twice or
+  whose last review is at least 1 day old (None if none qualify).
 - Streak: consecutive days, in the user's timezone, with at least one answer.
   Today not being studied yet doesn't break the streak until the day is over.
 """
@@ -87,10 +88,11 @@ def subjects(conn: sqlite3.Connection, subject_id: int | None = None) -> list[di
     cards: dict[int, list[str]] = defaultdict(list)
     due: dict[int, int] = defaultdict(int)
     for r in conn.execute(
-        "SELECT e.subject_id, c.card, c.due_at FROM cards c JOIN questions q ON q.id = c.question_id "
+        "SELECT e.subject_id, c.card, c.due_at, c.last_review_at, c.reps FROM cards c JOIN questions q ON q.id = c.question_id "
         f"JOIN episodes e ON e.id = q.episode_id WHERE {srs.ACTIVE}"
     ):
-        cards[r["subject_id"]].append(r["card"])
+        if srs.qualifies_for_retention(r["last_review_at"], r["reps"], now):
+            cards[r["subject_id"]].append(r["card"])
         due[r["subject_id"]] += r["due_at"] <= now_s
     last_studied = dict(conn.execute(
         "SELECT e.subject_id, MAX(a.answered_at) FROM answers a JOIN questions q ON q.id = a.question_id "

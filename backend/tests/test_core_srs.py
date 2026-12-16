@@ -132,3 +132,12 @@ def test_next_due_at_after_filters_out_past_cards(fresh_db):
         assert srs.next_due_at(conn, [q1, q2]) == "2026-05-01T00:00:00Z"
         assert srs.next_due_at(conn, [q1, q2], after=now) == "2026-06-10T00:00:00Z"
         assert srs.next_due_at(conn, [q1], after=now) is None
+
+
+def test_qualifies_for_retention():
+    now = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
+    assert srs.qualifies_for_retention(None, 0, now) is False
+    assert srs.qualifies_for_retention(now_iso(now), 1, now) is False
+    assert srs.qualifies_for_retention(now_iso(now - timedelta(hours=23, minutes=59)), 1, now) is False
+    assert srs.qualifies_for_retention(now_iso(now - timedelta(days=1)), 1, now) is True
+    assert srs.qualifies_for_retention(now_iso(now), 2, now) is True

@@ -16,7 +16,7 @@ interface Subject {
   quiz_count: number;
   avg_score: number | null;                         // 0–100, latest attempt per episode, averaged
   grade: string | null;                             // "A+".."F"
-  retention: number | null;                         // 0–100, FSRS retrievability across its cards
+  retention: number | null;                         // 0–100, FSRS retrievability over cards >=1 day since last review or reviewed >=2x (null if none)
   due_count: number;
   last_studied_at: string | null;
 }
@@ -45,7 +45,7 @@ interface Guide {
 
 interface EpisodeDetail extends EpisodeSummary {
   description: string | null;
-  topics: string[];
+  topics: string[];                                 // 3–6 short topic tags (1–3 words, max 40 chars)
   guide: Guide | null;
   transcript: { source: string; word_count: number } | null;
   quizzes: { id: number; kind: string; status: string; question_count: number; created_at: string }[];
@@ -81,6 +81,7 @@ interface Job {
   streak_days: number; studied_today: boolean;
   daily_goal: number; done_today: number;           // questions answered today vs goal
   due_count: number;                                // review cards due now
+  spotify_configured: boolean;                      // client id/secret present in env
   spotify_connected: boolean;
   recent: EpisodeSummary[];                         // recently listened (Spotify) or added, max 12
   continue_learning: EpisodeSummary[];              // quizzed episodes with low score or due cards
@@ -137,7 +138,7 @@ interface Job {
 - `POST /api/episodes/{id}/quiz` `{ question_count?: number, focus?: string }` → `Job` — fetches the transcript if missing, then generates a quiz (also sets subject/topics/guide on the first run). If a quiz already exists, generates a fresh set avoiding earlier questions. If a quiz job for the episode is already queued or running, returns that job instead of starting another. For a Spotify episode still `in_progress`, only the part before the resume point is quizzed.
 - `POST /api/import/youtube` `{ url: string, make_quiz?: boolean (default true) }` → `{ episode: EpisodeSummary, job: Job | null }`
 - `GET /api/search/podcasts?q=` → `{ itunes_id: number, title: string, publisher: string, image_url: string, feed_url: string }[]`
-- `GET /api/search/episodes?feed_url=` → `{ guid: string, title: string, release_date: string, duration_s: number | null, image_url: string | null, has_transcript: boolean }[]`
+- `GET /api/search/episodes?feed_url=` → `{ guid: string, title: string, release_date: string, duration_s: number | null, image_url: string | null, has_transcript: boolean, episode_id: number | null }[]` (`episode_id` is the matching episode already in the library, matched by RSS guid or exact title within the same show)
 - `POST /api/import/rss` `{ feed_url: string, guid: string, make_quiz?: boolean }` → `{ episode: EpisodeSummary, job: Job | null }`
 
 ## Jobs
@@ -181,6 +182,7 @@ interface Job {
     overconfident: number;            // high-confidence misses (prioritised in review)
     next_review_at: string | null;    // earliest future due time among this attempt's questions
     subject: Subject | null;          // updated grade
+    episode: { id: number; title: string; image_url: string | null; show_name: string | null } | null;
     streak_days: number;
   }
   ```

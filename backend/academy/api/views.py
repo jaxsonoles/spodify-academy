@@ -101,13 +101,14 @@ def episode_detail(conn: sqlite3.Connection, episode_id: int) -> dict:
         (episode_id,),
     ).fetchall()
     cards = conn.execute(
-        "SELECT c.card, c.due_at, c.last_review_at, c.suspended FROM cards c JOIN questions q ON q.id = c.question_id "
+        "SELECT c.card, c.due_at, c.last_review_at, c.reps, c.suspended FROM cards c JOIN questions q ON q.id = c.question_id "
         "WHERE q.episode_id = ?",
         (episode_id,),
     ).fetchall()
     reviewed = [c for c in cards if c["last_review_at"] and not c["suspended"]]
     now = datetime.now(UTC)
     now_s = now_iso(now)
+    retention_cards = [c["card"] for c in reviewed if srs.qualifies_for_retention(c["last_review_at"], c["reps"], now)]
     out.update(
         description=e["description"],
         topics=loads(e["topics"], []),
@@ -118,7 +119,7 @@ def episode_detail(conn: sqlite3.Connection, episode_id: int) -> dict:
         card_stats={
             "total": len(cards),
             "due": sum(c["due_at"] <= now_s for c in reviewed),
-            "retention": srs.mean_retention([c["card"] for c in reviewed], now),
+            "retention": srs.mean_retention(retention_cards, now),
         },
     )
     return out
@@ -207,8 +208,22 @@ def attempt_result(conn: sqlite3.Connection, attempt_id: int) -> dict:
                 "repeat_score": a["repeat_score"] if a is not None else None,
             })
 
-    quiz = conn.execute("SELECT q.episode_id, e.subject_id FROM quizzes q LEFT JOIN episodes e ON e.id = q.episode_id "
-                        "WHERE q.id = ?", (attempt["quiz_id"],)).fetchone()
+    quiz = conn.execute(
+        "SELECT q.episode_id, e.id AS ep_id, e.title AS ep_title, e.image_url AS ep_image_url, "
+        "e.show_name AS ep_show_name, e.subject_id "
+        "FROM quizzes q LEFT JOIN episodes e ON e.id = q.episode_id WHERE q.id = ?",
+        (attempt["quiz_id"],),
+    ).fetchone()
+    episode = (
+        {
+            "id": quiz["ep_id"],
+            "title": quiz["ep_title"],
+            "image_url": quiz["ep_image_url"],
+            "show_name": quiz["ep_show_name"],
+        }
+        if quiz and quiz["ep_id"] is not None
+        else None
+    )
     return {
         "attempt_id": attempt["id"],
         "quiz_id": attempt["quiz_id"],
@@ -222,6 +237,7 @@ def attempt_result(conn: sqlite3.Connection, attempt_id: int) -> dict:
         "overconfident": sum(1 for a in answers.values() if a["score"] == 0 and a["confidence"] == 3),
         "next_review_at": srs.next_due_at(conn, qids, after=datetime.now(UTC)),
         "subject": grades.subject(conn, quiz["subject_id"]) if quiz and quiz["subject_id"] else None,
+        "episode": episode,
         "streak_days": grades.streak(conn)["current"],
     }
 

@@ -19,16 +19,27 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fsrs import Card, Rating, Scheduler
 
-from .db import now_iso
+from .db import now_iso, parse_iso
 
 _scheduler = Scheduler(desired_retention=0.9, learning_steps=(), relearning_steps=(), maximum_interval=365)
 
 # SQL condition for "this card takes part in review" (alias c = cards).
 ACTIVE = "c.last_review_at IS NOT NULL AND c.suspended = 0"
+RETENTION_MIN_AGE = timedelta(days=1)
+
+
+def qualifies_for_retention(last_review_at: str | None, reps: int, now: datetime | None = None) -> bool:
+    """True when a card has meaningful retention (reviewed >=2x, or last review >=1 day old)."""
+    if not last_review_at:
+        return False
+    if reps >= 2:
+        return True
+    now = now or datetime.now(UTC)
+    return now - parse_iso(last_review_at) >= RETENTION_MIN_AGE
 
 
 def rating_for(score: float, confidence: int, qtype: str = "mcq") -> Rating:

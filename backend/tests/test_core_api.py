@@ -187,8 +187,13 @@ def test_full_learning_flow(app_env):
     assert result["grade"] == "D" and result["overconfident"] == 1 and result["streak_days"] == 1
     assert {m["question_id"] for m in result["missed"]} == {mcqs[1]["id"], short["id"]}
     assert result["subject"]["avg_score"] == 62.5 and result["subject"]["grade"] == "D"
+    assert result["subject"]["retention"] is None  # newly reviewed (<1 day, 1 rep)
+    assert result["episode"] == {
+        "id": episode["id"], "title": "Why We Sleep", "image_url": "https://img/x.jpg", "show_name": "Sleep Show",
+    }
     assert result["next_review_at"] is not None
-    assert c.get(f"/api/attempts/{attempt_id}").json()["score_pct"] == 62.5
+    fetched_attempt = c.get(f"/api/attempts/{attempt_id}").json()
+    assert fetched_attempt["score_pct"] == 62.5 and fetched_attempt["episode"] == result["episode"]
     assert c.post(f"/api/attempts/{attempt_id}/answer",
                   json={"question_id": mcqs[0]["id"], "response": 0, "confidence": 2, "time_ms": 1}).status_code == 200
 
@@ -447,9 +452,11 @@ def test_podcast_search_and_rss_import(app_env, monkeypatch):
     assert c.get("/api/search/podcasts", params={"q": "huberman"}).json()[0]["feed_url"] == "https://f"
     eps = c.get("/api/search/episodes", params={"feed_url": "https://f"}).json()
     assert eps == [{"guid": "g1", "title": "Ep One", "release_date": "2024-02-03", "duration_s": 600,
-                    "image_url": None, "has_transcript": True}]
+                    "image_url": None, "has_transcript": True, "episode_id": None}]
     r = c.post("/api/import/rss", json={"feed_url": "https://f", "guid": "g1", "make_quiz": False}).json()
     assert r["job"] is None and r["episode"]["show_name"] == "Huberman Lab" and r["episode"]["image_url"] == "show.jpg"
+    eps_after = c.get("/api/search/episodes", params={"feed_url": "https://f"}).json()
+    assert eps_after[0]["episode_id"] == r["episode"]["id"]
     listed = c.get("/api/episodes", params={"filter": "unquizzed", "q": "one"}).json()
     assert [e["id"] for e in listed] == [r["episode"]["id"]]
     assert c.get("/api/episodes", params={"filter": "quizzed"}).json() == []
@@ -742,3 +749,113 @@ def test_spa_static_serving(app_env, tmp_path, monkeypatch):
     assert r.text == "<html>app</html>" and r.headers["cache-control"] == "no-cache"
     assert c.get("/../../etc/passwd").text == "<html>app</html>"
     assert c.get("/api/does-not-exist").status_code == 404
+
+
+def test_retention_requires_age_or_second_review(app_env):
+    from datetime import UTC, datetime, timedelta
+    from academy import srs
+
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    eid = quiz["episode"]["id"]
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    mcqs = [q for q in qs if q["type"] == "mcq"]
+    for q in mcqs:
+        _answer(c, aid, q, right=True)
+    c.post(f"/api/attempts/{aid}/finish")
+
+    # Right after the first quiz (1 rep, <1 day old): retention is null everywhere.
+    ep = c.get(f"/api/episodes/{eid}").json()
+    assert ep["card_stats"]["retention"] is None
+    assert c.get("/api/subjects").json()[0]["retention"] is None
+
+    # A card reviewed >= 1 day ago qualifies (and only that card is averaged).
+    old = datetime.now(UTC) - timedelta(days=2)
+    with tx() as conn:
+        conn.execute("DELETE FROM cards WHERE question_id = ?", (mcqs[0]["id"],))
+        srs.record_review(conn, mcqs[0]["id"], 1, 2, old)
+        expected = srs.mean_retention(
+            [conn.execute("SELECT card FROM cards WHERE question_id = ?", (mcqs[0]["id"],)).fetchone()[0]]
+        )
+    ep = c.get(f"/api/episodes/{eid}").json()
+    assert ep["card_stats"]["retention"] == expected and expected < 100
+    assert c.get("/api/subjects").json()[0]["retention"] == expected
+
+    # Suspending the only qualifying card returns retention to null.
+    c.post(f"/api/cards/{mcqs[0]['id']}/suspend", json={"suspended": True})
+    assert c.get(f"/api/episodes/{eid}").json()["card_stats"]["retention"] is None
+    assert c.get("/api/subjects").json()[0]["retention"] is None
+
+    # A second review (reps >= 2) qualifies immediately even if <1 day old.
+    with tx() as conn:
+        srs.record_review(conn, mcqs[1]["id"], 1, 2, datetime.now(UTC))
+    assert c.get(f"/api/episodes/{eid}").json()["card_stats"]["retention"] is not None
+    assert c.get("/api/subjects").json()[0]["retention"] is not None
+
+
+def test_home_reports_spotify_configured(app_env, monkeypatch):
+    from academy.api import home as home_api
+
+    c = app_env.client
+    monkeypatch.setattr(home_api, "settings", types.SimpleNamespace(spotify_configured=False))
+    assert c.get("/api/home").json()["spotify_configured"] is False
+    monkeypatch.setattr(home_api, "settings", types.SimpleNamespace(spotify_configured=True))
+    assert c.get("/api/home").json()["spotify_configured"] is True
+
+
+def test_search_episodes_matches_guid_and_same_show_title(app_env, monkeypatch):
+    import ipaddress
+    from academy import netsafe
+
+    orig_resolve = netsafe.resolve_host
+    monkeypatch.setattr(
+        netsafe,
+        "resolve_host",
+        lambda host, port: [ipaddress.ip_address("93.184.216.34")] if host == "f" else orig_resolve(host, port),
+    )
+    podcasts_mod = sys.modules["academy.podcasts"]
+    monkeypatch.setattr(
+        podcasts_mod,
+        "feed_episodes",
+        lambda url, limit=50: [
+            {"guid": "g-rss", "title": "Renamed in Feed", "release_date": "2024-02-01", "duration_s": 600,
+             "image_url": None, "transcript_urls": []},
+            {"guid": "g-spot", "title": "Spotify Episode", "release_date": "2024-02-02", "duration_s": 600,
+             "image_url": None, "transcript_urls": []},
+            {"guid": "g-other", "title": "Shared Title", "release_date": "2024-02-03", "duration_s": 600,
+             "image_url": None, "transcript_urls": []},
+        ],
+    )
+    with tx() as conn:
+        rss_id = conn.execute(
+            "INSERT INTO episodes(source, rss_feed_url, rss_guid, title, show_name, created_at, updated_at) "
+            "VALUES ('rss', 'https://f', 'g-rss', 'Original Title', 'Huberman Lab', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        ).lastrowid
+        spot_id = conn.execute(
+            "INSERT INTO episodes(source, spotify_id, title, show_name, created_at, updated_at) "
+            "VALUES ('spotify', 'sp1', 'spotify episode', 'Huberman Lab', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        ).lastrowid
+        # Same title, different show → must NOT match.
+        conn.execute(
+            "INSERT INTO episodes(source, spotify_id, title, show_name, created_at, updated_at) "
+            "VALUES ('spotify', 'sp2', 'Shared Title', 'Different Show', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+    eps = app_env.client.get("/api/search/episodes", params={"feed_url": "https://f"}).json()
+    by_guid = {e["guid"]: e["episode_id"] for e in eps}
+    assert by_guid == {"g-rss": rss_id, "g-spot": spot_id, "g-other": None}
+
+
+def test_review_attempt_result_episode_is_null(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    _answer(c, aid, qs[0], right=True)
+    with tx() as conn:
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
+    session = c.post("/api/review/session", json={}).json()
+    _answer(c, session["attempt_id"], session["questions"][0], right=True)
+    finished = c.post(f"/api/attempts/{session['attempt_id']}/finish").json()
+    assert finished["episode"] is None
+    assert c.get(f"/api/attempts/{session['attempt_id']}").json()["episode"] is None
