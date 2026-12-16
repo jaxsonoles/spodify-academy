@@ -31,6 +31,9 @@ export default function Player() {
   const [menu, setMenu] = useState(false);
   const startedAt = useRef(performance.now());
   const sheetRef = useRef<HTMLDivElement>(null);
+  const submitInFlight = useRef(false);
+  const gradeInFlight = useRef(false);
+  const finishInFlight = useRef(false);
 
   const patch = useCallback(
     (p: Partial<PlaySession>) => {
@@ -64,6 +67,19 @@ export default function Player() {
           ? result.score
           : choice === result.answer_index ? 1 : 0;
 
+  const resetQuestion = useCallback(() => {
+    setChoice(null);
+    setText("");
+    setResult(null);
+    setSelfScore(null);
+    setHits(new Set());
+    setRevealed(false);
+    setConfidence(2);
+    startedAt.current = performance.now();
+    window.scrollTo(0, 0);
+    document.querySelector(".pl-body")?.scrollTo(0, 0);
+  }, []);
+
   const answer = useMutation({
     mutationFn: () =>
       api.answer(attemptId, {
@@ -73,6 +89,9 @@ export default function Player() {
         time_ms: Math.round(performance.now() - startedAt.current),
       }),
     onSuccess: (r) => setResult(r),
+    onSettled: () => {
+      submitInFlight.current = false;
+    },
   });
 
   const grade = useMutation({
@@ -83,6 +102,9 @@ export default function Player() {
       return (typeof r?.score === "number" ? r.score : local) as Score;
     },
     onSuccess: (s) => setSelfScore(s),
+    onSettled: () => {
+      gradeInFlight.current = false;
+    },
   });
 
   const suspend = useMutation({
@@ -101,41 +123,83 @@ export default function Player() {
     },
   });
 
+  const invalidateAfterAttempt = useCallback(() => {
+    qc.invalidateQueries({ predicate: (x) => x.queryKey[0] !== "attempt" && x.queryKey[0] !== "jobs" && x.queryKey[0] !== "job" });
+  }, [qc]);
+
   const finish = useMutation({
-    mutationFn: () => api.finish(attemptId),
+    mutationFn: (_opts?: { enterIntro?: { nextIndex: number; again: number[] } }) => api.finish(attemptId),
+    onSuccess: (r, opts) => {
+      qc.setQueryData(["attempt", attemptId], r);
+      invalidateAfterAttempt();
+      if (opts?.enterIntro) {
+        patch({ index: opts.enterIntro.nextIndex, missed: opts.enterIntro.again, phase: "intro" });
+        resetQuestion();
+      } else {
+        navigate(`/results/${attemptId}`, { replace: true });
+      }
+    },
+    onSettled: () => {
+      finishInFlight.current = false;
+    },
+  });
+
+  const openResults = useMutation({
+    mutationFn: () => api.attempt(attemptId),
     onSuccess: (r) => {
       qc.setQueryData(["attempt", attemptId], r);
-      qc.invalidateQueries({ predicate: (x) => x.queryKey[0] !== "attempt" && x.queryKey[0] !== "jobs" });
+      invalidateAfterAttempt();
       navigate(`/results/${attemptId}`, { replace: true });
+    },
+    onSettled: () => {
+      finishInFlight.current = false;
     },
   });
 
   const hideChoices = session?.kind === "review" && q?.type === "mcq" && !revealed && !result;
   const canSubmit = !!q && !result && !answer.isPending && !hideChoices && (q.type === "mcq" ? choice !== null : text.trim().length > 0);
   const needsSelfGrade = !!result && score === null;
-  const busy = grade.isPending || finish.isPending;
+  const finishing = finish.isPending || openResults.isPending;
+  const busy = grade.isPending || finishing;
   const canContinue = !!result && !needsSelfGrade && !busy;
   // After the last first-pass question, are there misses to re-ask?
   const reaskAfter =
     phase === "main" && isLast && !!q && missed.concat(score !== null && score < 1 ? [q.id] : []).some((id) => !suspended.has(id));
 
-  const resetQuestion = () => {
-    setChoice(null);
-    setText("");
-    setResult(null);
-    setSelfScore(null);
-    setHits(new Set());
-    setRevealed(false);
-    setConfidence(2);
-    startedAt.current = performance.now();
-    window.scrollTo(0, 0);
-    document.querySelector(".pl-body")?.scrollTo(0, 0);
-  };
+  const submit = useCallback(() => {
+    if (!canSubmit || submitInFlight.current) return;
+    submitInFlight.current = true;
+    answer.mutate();
+  }, [canSubmit, answer]);
 
-  const submit = useCallback(() => canSubmit && answer.mutate(), [canSubmit, answer]);
+  const runGrade = useCallback(
+    (v: { score?: Score; hits?: number[] }) => {
+      if (!needsSelfGrade || grade.isPending || gradeInFlight.current) return;
+      gradeInFlight.current = true;
+      grade.mutate(v);
+    },
+    [needsSelfGrade, grade],
+  );
+
   const gradeChecklist = useCallback(() => {
-    if (checklist && needsSelfGrade && !grade.isPending) grade.mutate({ hits: [...hits].sort((a, b) => a - b) });
-  }, [checklist, needsSelfGrade, grade, hits]);
+    if (checklist) runGrade({ hits: [...hits].sort((a, b) => a - b) });
+  }, [checklist, runGrade, hits]);
+
+  const runFinish = useCallback(
+    (opts?: { enterIntro?: { nextIndex: number; again: number[] } }) => {
+      if (finishInFlight.current) return;
+      finishInFlight.current = true;
+      finish.mutate(opts);
+    },
+    [finish],
+  );
+
+  const runOpenResults = useCallback(() => {
+    if (finishInFlight.current) return;
+    finishInFlight.current = true;
+    openResults.mutate();
+  }, [openResults]);
+
   const toggleHit = (i: number) =>
     setHits((s) => {
       const n = new Set(s);
@@ -145,7 +209,7 @@ export default function Player() {
     });
 
   const next = useCallback(() => {
-    if (!session || finish.isPending) return;
+    if (!session || finishing || finishInFlight.current) return;
     if (phase === "intro") {
       patch({ phase: "repeat", repeat_index: 0 });
       return resetQuestion();
@@ -159,11 +223,11 @@ export default function Player() {
       }
       const again = m.filter((x) => !suspended.has(x));
       if (again.length) {
-        patch({ index: idx + 1, missed: again, phase: "intro" });
-        return resetQuestion();
+        // Save the attempt score before re-asking misses so closing the tab never loses it.
+        return runFinish({ enterIntro: { nextIndex: idx + 1, again } });
       }
       patch({ missed: m });
-      return finish.mutate();
+      return runFinish();
     }
     const repeat_scores = { ...(session.repeat_scores ?? {}), [q.id]: score };
     if (!isLast) {
@@ -171,16 +235,19 @@ export default function Player() {
       return resetQuestion();
     }
     patch({ repeat_scores });
-    finish.mutate();
-  }, [session, finish, phase, patch, canContinue, score, q, missed, isLast, idx, suspended, ri]);
+    runOpenResults();
+  }, [session, finishing, phase, patch, resetQuestion, canContinue, score, q, missed, isLast, idx, suspended, runFinish, ri, runOpenResults]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (exit || menu) return;
-      const inText = (e.target as HTMLElement)?.tagName === "TEXTAREA";
+      if (exit || menu || e.repeat) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest('[role="dialog"], [role="alertdialog"], dialog')) return;
       if (e.key === "Escape") return setExit(true);
+      const inText = target?.tagName === "TEXTAREA";
+      const onControl = !!target?.closest("button, a, input, textarea, select, [contenteditable='true']");
       if (phase === "intro") {
-        if (e.key === "Enter") {
+        if (!onControl && e.key === "Enter") {
           e.preventDefault();
           next();
         }
@@ -189,23 +256,24 @@ export default function Player() {
       if (!q) return;
       if (!result) {
         if (hideChoices) {
-          if (e.key === " " || e.key === "Enter") {
+          if (!onControl && (e.key === " " || e.key === "Enter")) {
             e.preventDefault();
             setRevealed(true);
           }
           return;
         }
-        if (!inText && q.type === "mcq" && KEYS.includes(e.key) && Number(e.key) <= (q.choices?.length ?? 0)) setChoice(Number(e.key) - 1);
-        if (e.key === "Enter" && (!inText || e.metaKey || e.ctrlKey)) {
+        if (!onControl && q.type === "mcq" && KEYS.includes(e.key) && Number(e.key) <= (q.choices?.length ?? 0)) setChoice(Number(e.key) - 1);
+        if (e.key === "Enter" && (!onControl || (inText && (e.metaKey || e.ctrlKey)))) {
           e.preventDefault();
           submit();
         }
         return;
       }
+      if (onControl) return;
       if (needsSelfGrade) {
         const n = Number(e.key);
         if (checklist && n >= 1 && n <= keyPoints.length) toggleHit(n - 1);
-        if (!checklist && n >= 1 && n <= 3 && !grade.isPending) grade.mutate({ score: SELF_GRADES[n - 1][0] });
+        if (!checklist && n >= 1 && n <= 3) runGrade({ score: SELF_GRADES[n - 1][0] });
         if (e.key === "Enter") {
           e.preventDefault();
           gradeChecklist();
@@ -217,7 +285,7 @@ export default function Player() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [q, phase, result, submit, next, needsSelfGrade, checklist, keyPoints.length, grade, gradeChecklist, hideChoices, exit, menu]);
+  }, [q, phase, result, submit, next, needsSelfGrade, checklist, keyPoints.length, runGrade, gradeChecklist, hideChoices, exit, menu]);
 
   useEffect(() => {
     if (result) sheetRef.current?.focus({ preventScroll: true });
@@ -243,7 +311,11 @@ export default function Player() {
   const verdict = !result ? null : score === null ? "self" : score >= 1 ? "right" : score > 0 ? "partial" : "wrong";
   const isSuspended = !!q && suspended.has(q.id);
   const kicker = phase !== "main" ? "One more go" : session.kind === "review" ? "Daily review" : session.kind === "retake" ? "Retaking missed" : "Playing quiz";
-  const leave = () => (session.episode_id ? navigate(`/episodes/${session.episode_id}`, { replace: true }) : navigate("/review", { replace: true }));
+  const leave = () => {
+    qc.invalidateQueries({ predicate: (x) => x.queryKey[0] !== "jobs" && x.queryKey[0] !== "job" });
+    if (session.episode_id) navigate(`/episodes/${session.episode_id}`, { replace: true });
+    else navigate("/review", { replace: true });
+  };
 
   return (
     <div className={`player ${result ? "has-sheet" : ""} ${isRepeat ? "is-repeat" : ""}`} style={{ "--pl": color } as CSSProperties}>
@@ -271,9 +343,9 @@ export default function Player() {
               how they stick.
             </p>
             <div className="intro-actions">
-              <button className="btn btn-primary" onClick={next} autoFocus disabled={finish.isPending}>Let's go</button>
-              <button className="btn btn-ghost" onClick={() => finish.mutate()} disabled={finish.isPending}>
-                {finish.isPending ? <span className="spinner" /> : "Skip to results"}
+              <button className="btn btn-primary" onClick={next} autoFocus disabled={finishing}>Let's go</button>
+              <button className="btn btn-ghost" onClick={runOpenResults} disabled={finishing}>
+                {finishing ? <span className="spinner" /> : "Skip to results"}
               </button>
             </div>
           </div>
@@ -439,7 +511,7 @@ export default function Player() {
             {q.type === "short" && !checklist && (
               <div className="self-grade" role="group" aria-label="Grade yourself">
                 {SELF_GRADES.map(([s, l, c], i) => (
-                  <button key={l} className={`sg-btn sg-${c} ${selfScore === s ? "on" : ""}`} onClick={() => grade.mutate({ score: s })} disabled={grade.isPending || selfScore !== null}>
+                  <button key={l} className={`sg-btn sg-${c} ${selfScore === s ? "on" : ""}`} onClick={() => runGrade({ score: s })} disabled={grade.isPending || selfScore !== null}>
                     <span className="kbd-hint">{i + 1}</span> {l}
                   </button>
                 ))}
@@ -491,7 +563,7 @@ export default function Player() {
         onConfirm={() => {
           setExit(false);
           if (phase === "main") leave();
-          else finish.mutate();
+          else runOpenResults();
         }}
       />
     </div>

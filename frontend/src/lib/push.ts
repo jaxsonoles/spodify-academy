@@ -19,9 +19,10 @@ function urlBase64ToUint8Array(b64: string) {
 
 async function registration() {
   const existing = await navigator.serviceWorker.getRegistration();
-  if (existing) return existing;
-  await navigator.serviceWorker.register("/sw.js");
-  return navigator.serviceWorker.ready;
+  if (!existing) {
+    await navigator.serviceWorker.register("/sw.js");
+  }
+  return await navigator.serviceWorker.ready;
 }
 
 export async function currentSubscription(): Promise<PushSubscription | null> {

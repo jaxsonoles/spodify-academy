@@ -22,15 +22,18 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return; // always live
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return; // always live
 
   // SPA navigations: network first, fall back to the cached shell when offline.
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put("/", copy));
+          const ct = res.headers.get("content-type") || "";
+          if (res.ok && ct.toLowerCase().includes("text/html")) {
+            const copy = res.clone();
+            caches.open(VERSION).then((c) => c.put("/", copy));
+          }
           return res;
         })
         .catch(() => caches.match("/").then((r) => r || Response.error())),

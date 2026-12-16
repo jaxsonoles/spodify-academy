@@ -222,7 +222,15 @@ export interface AttemptResult {
   total: number;
   grade: string;
   by_tier: TierStats;
-  missed: { question_id: number; prompt: string; answer_text: string; explanation: string; timestamp_s: number | null }[];
+  missed: {
+    question_id: number;
+    prompt: string;
+    answer_text: string;
+    explanation: string;
+    timestamp_s: number | null;
+    repeat_score: number | null;
+  }[];
+  repeat_fixed: number;
   overconfident: number;
   next_review_at: string | null;
   subject: Subject | null;

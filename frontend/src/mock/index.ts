@@ -31,7 +31,7 @@ import {
 } from "./data";
 
 interface MQuiz { id: number; episode_id: number | null; kind: "episode" | "review" | "retake"; status: string; created_at: string; question_ids: number[] }
-interface MAnswer { question_id: number; response: string | number; score: number | null; confidence: Confidence; repeats?: (string | number)[] }
+interface MAnswer { question_id: number; response: string | number; score: number | null; confidence: Confidence; repeats?: (string | number)[]; repeat_score?: number | null }
 interface MAttempt { id: number; quiz_id: number; started_at: string; finished_at: string | null; question_ids: number[]; answers: MAnswer[]; score_pct?: number; total?: number; correct?: number }
 interface MJob extends Job { startedMs: number; durationMs: number; failAt?: number }
 
@@ -244,7 +244,7 @@ function result(a: MAttempt): AttemptResult {
     sum += sc;
     by_tier[q.tier].total++;
     by_tier[q.tier].correct += sc;
-    if (sc < 1) missed.push({ question_id: q.id, prompt: q.prompt, answer_text: q.answer_text, explanation: q.explanation, timestamp_s: q.timestamp_s });
+    if (sc < 1) missed.push({ question_id: q.id, prompt: q.prompt, answer_text: q.answer_text, explanation: q.explanation, timestamp_s: q.timestamp_s, repeat_score: ans?.repeat_score ?? null });
     if (ans && ans.confidence === 3 && sc === 0) over++;
   }
   const total = qs.length;
@@ -253,9 +253,10 @@ function result(a: MAttempt): AttemptResult {
   const quizEp = quiz.episode_id ? episodes.find((e) => e.id === quiz.episode_id) ?? null : null;
   const ep = quizEp ?? episodes.find((e) => e.id === qs[0]?.episode_id);
   const s = subjects.find((x) => x.id === ep?.subject_id);
+  const repeat_fixed = missed.filter((m) => m.repeat_score !== null && m.repeat_score >= 1).length;
   return {
     attempt_id: a.id, quiz_id: a.quiz_id, score_pct: pct, correct: a.correct ?? Math.round(sum * 10) / 10, total: a.total ?? total, grade: letter(pct),
-    by_tier, missed, overconfident: over, next_review_at: new Date(Date.now() + 864e5 * (pct > 85 ? 4 : 1)).toISOString(),
+    by_tier, missed, repeat_fixed, overconfident: over, next_review_at: new Date(Date.now() + 864e5 * (pct > 85 ? 4 : 1)).toISOString(),
     subject: s ? subjectOut(s) : null,
     episode: quizEp ? { id: quizEp.id, title: quizEp.title, image_url: quizEp.image_url, show_name: quizEp.show_name } : null,
     streak_days: 12,
@@ -439,10 +440,18 @@ on("POST", /^\/api\/attempts\/(\d+)\/answer$/, (m, b) => {
   const score = q.type === "mcq" ? (Number(b.response) === q.answer_index ? 1 : 0) : null;
   const feedback = (sc: number | null): AnswerResult => ({ question_id: q.id, correct: sc === null ? null : sc === 1, score: sc, answer_index: q.answer_index, answer_text: q.answer_text, key_points: q.key_points, explanation: q.explanation, quote: q.quote, timestamp_s: q.timestamp_s });
   const first = a.answers.find((x) => x.question_id === q.id);
-  if (first) {
+  if (first && first.score !== null) {
     // End-of-session re-ask: practice only. The first answer keeps the score and the card.
     first.repeats = [...(first.repeats ?? []), b.response];
+    first.repeat_score = score;
     return { ...feedback(score), repeat: true };
+  }
+  if (a.finished_at) throw new ApiError(409, "This attempt is already finished.");
+  if (first) {
+    first.response = b.response;
+    first.score = score;
+    first.confidence = b.confidence;
+    return feedback(score);
   }
   a.answers.push({ question_id: q.id, response: b.response, score, confidence: b.confidence });
   state.doneToday++;
@@ -463,7 +472,11 @@ on("POST", /^\/api\/attempts\/(\d+)\/self-grade$/, (m, b) => {
     score = n && hit >= n ? 1 : n && hit * 2 >= n ? 0.5 : 0;
   } else if ([0, 0.5, 1].includes(b.score)) score = b.score;
   else throw new ApiError(422, "Send score or key_points_hit.");
-  if (ans.repeats?.length) return { ok: true, score, repeat: true }; // re-ask: for the record only
+  if (ans.repeats?.length) {
+    ans.repeat_score = score;
+    return { ok: true, score, repeat: true }; // re-ask: for the record only
+  }
+  if (a?.finished_at) throw new ApiError(409, "This attempt is already finished.");
   if (ans.score === null) state.due.set(q.id, Date.now() + 864e5 * (score === 1 ? 3 : 0.5));
   ans.score = score;
   return { ok: true, score };

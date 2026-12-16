@@ -62,8 +62,13 @@ export default function Results() {
   const done = () => (episodeId ? navigate(`/episodes/${episodeId}`) : navigate("/"));
   const tiers: Tier[] = ["core", "detail", "deep"];
   const second = session?.repeat_scores ?? {};
-  const secondIds = Object.keys(second);
-  const fixed = secondIds.filter((id) => second[Number(id)] >= 1).length;
+  const sessionSecondIds = Object.keys(second);
+  const apiReaskedCount = (r?.missed ?? []).filter((m) => m.repeat_score !== null).length;
+  const secondCount = sessionSecondIds.length > 0 ? sessionSecondIds.length : apiReaskedCount;
+  const fixed =
+    sessionSecondIds.length > 0
+      ? sessionSecondIds.filter((id) => second[Number(id)] >= 1).length
+      : r?.repeat_fixed ?? 0;
 
   return (
     <div className="results" style={{ "--pl": color } as CSSProperties}>
@@ -130,11 +135,11 @@ export default function Results() {
               </section>
             )}
 
-            {secondIds.length > 0 && (
+            {secondCount > 0 && (
               <section className="panel res-panel second-go">
                 <RotateCcw size={20} color="var(--green)" style={{ flexShrink: 0 }} />
                 <div>
-                  <div style={{ fontWeight: 700 }}>Second go: {fixed} of {plural(secondIds.length, "miss", "misses")} fixed</div>
+                  <div style={{ fontWeight: 700 }}>Second go: {fixed} of {plural(secondCount, "miss", "misses")} fixed</div>
                   <div className="muted small">Re-asks don't change your score. They make the right answer easier to find next time.</div>
                 </div>
               </section>
@@ -143,16 +148,18 @@ export default function Results() {
             {r.missed.length > 0 && (
               <section className="res-missed">
                 <h2>Review what you missed</h2>
-                {r.missed.map((m) => (
-                  <div className="missed" key={m.question_id}>
-                    {second[m.question_id] !== undefined && SECOND_GO[String(second[m.question_id])] && (
-                      <span className={`second-tag ${SECOND_GO[String(second[m.question_id])][1]}`}>{SECOND_GO[String(second[m.question_id])][0]}</span>
-                    )}
-                    <div className="m-q">{m.prompt}</div>
-                    <div className="m-a"><b>Answer:</b> {m.answer_text}</div>
-                    <div className="muted small">{m.explanation}{m.timestamp_s !== null && <span className="ts-chip" style={{ marginLeft: 8 }}>at {fmtTimestamp(m.timestamp_s)}</span>}</div>
-                  </div>
-                ))}
+                {r.missed.map((m) => {
+                  const rs = second[m.question_id] !== undefined ? second[m.question_id] : m.repeat_score;
+                  const tag = rs !== null && rs !== undefined ? SECOND_GO[String(rs)] : undefined;
+                  return (
+                    <div className="missed" key={m.question_id}>
+                      {tag && <span className={`second-tag ${tag[1]}`}>{tag[0]}</span>}
+                      <div className="m-q">{m.prompt}</div>
+                      <div className="m-a"><b>Answer:</b> {m.answer_text}</div>
+                      <div className="muted small">{m.explanation}{m.timestamp_s !== null && <span className="ts-chip" style={{ marginLeft: 8 }}>at {fmtTimestamp(m.timestamp_s)}</span>}</div>
+                    </div>
+                  );
+                })}
               </section>
             )}
           </>
