@@ -14,7 +14,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from . import grades, jobs, pipeline, push, srs
+from . import grades, jobs, pipeline, push, spotify, srs
 from .db import get_setting, now_iso, parse_iso, set_setting, tx
 from .prefs import pref
 
@@ -83,11 +83,10 @@ def maybe_send_reminder(now: datetime) -> bool:
     hour, minute = (int(p) for p in pref("reminder_time").split(":"))
     if (local.hour, local.minute) < (hour, minute):
         return False
-    set_setting("reminder_last_date", today.isoformat())
 
     state = get_setting("reminder_state") or {}
     with tx() as conn:
-        state["ignored"] = _ignored_streak(conn, state)
+        state["ignored"] = _ignored_streak(conn, state, now)
         due = srs.due_count(conn, now)
         streak = grades.streak(conn, now)
         show = _top_due_show(conn, now)
@@ -102,13 +101,17 @@ def maybe_send_reminder(now: datetime) -> bool:
         and (today - grades.local_date(last_sent, tz)).days < 2
     )
     if (streak["studied_today"] and due == 0) or backing_off:
+        set_setting("reminder_last_date", today.isoformat())
         set_setting("reminder_state", state)
         return False
 
     wording = (state.get("wording", -1) + 1) % len(TEMPLATES)
     title, body = reminder_message(due, show=show, fresh=fresh, streak_days=streak["current"], wording=wording)
     url = REVIEW_URL if due else EPISODE_URL.format(id=fresh["id"]) if fresh else "/"
-    push.send_all(title, body, url=url, tag="daily-reminder")
+    sent = push.send_all(title, body, url=url, tag="daily-reminder")
+    if sent <= 0:
+        return False
+    set_setting("reminder_last_date", today.isoformat())
     state.update(last_sent_at=now_iso(now), pending=True, wording=wording)
     set_setting("reminder_state", state)
     set_setting("fresh_episode_ids", None)  # announced
@@ -136,14 +139,21 @@ def reminder_message(
     return "Learn something today", "Pick an episode you listened to and quiz yourself."
 
 
-def _ignored_streak(conn, state: dict) -> int:
+def _ignored_streak(conn, state: dict, now: datetime | None = None) -> int:
     """Consecutive pushes the user didn't study after. Any study since the last
     push resets it; a pending push with no study that day adds one."""
     ignored = int(state.get("ignored", 0))
     last_sent = state.get("last_sent_at")
     if not last_sent:
         return 0
-    if conn.execute("SELECT 1 FROM answers WHERE answered_at >= ? LIMIT 1", (last_sent,)).fetchone():
+    if now is not None:
+        studied = conn.execute(
+            "SELECT 1 FROM answers WHERE answered_at >= ? AND answered_at <= ? LIMIT 1",
+            (last_sent, now_iso(now)),
+        ).fetchone()
+    else:
+        studied = conn.execute("SELECT 1 FROM answers WHERE answered_at >= ? LIMIT 1", (last_sent,)).fetchone()
+    if studied:
         return 0
     return ignored + 1 if state.get("pending") else ignored
 
@@ -179,14 +189,13 @@ def _short(title: str, limit: int = 48) -> str:
 
 def maybe_sync_spotify(now: datetime) -> None:
     """Every 6 h: sync. Newly finished episodes wait for the next daily reminder."""
-    if not pipeline.spotify_connected():
+    if not spotify.is_connected():
         return
     last = get_setting("spotify_last_auto_sync")
     if last and now - parse_iso(last) < SYNC_EVERY:
         return
+    job_id, created = jobs.create_job_if_inactive("sync", message="Checking Spotify…")
+    if not created:
+        return
     set_setting("spotify_last_auto_sync", now_iso(now))
-    with tx() as conn:
-        if jobs.active_job_for(conn, "sync"):
-            return
-    job_id = jobs.create_job("sync", message="Checking Spotify…")
     jobs.run(job_id, pipeline.sync_spotify)  # queues newly finished episodes for the reminder

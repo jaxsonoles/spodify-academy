@@ -13,7 +13,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-from .db import now_iso, tx
+from .db import connect, now_iso, tx
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +37,43 @@ def create_job(kind: str, *, episode_id: int | None = None, message: str = "Wait
             "VALUES (?, 'queued', 'queued', 0, ?, ?, ?, ?)",
             (kind, message, episode_id, now, now),
         ).lastrowid
+
+
+def create_job_if_inactive(
+    kind: str,
+    *,
+    episode_id: int | None = None,
+    message: str = "Waiting to start…",
+    verify_episode: bool = False,
+) -> tuple[int, bool]:
+    """Check for an active job and create one atomically in a single write transaction.
+
+    Returns (job_id, created).
+    """
+    from . import library
+
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if verify_episode and episode_id is not None:
+            library.get_episode(conn, episode_id)
+        existing = active_job_for(conn, kind, episode_id)
+        if existing:
+            conn.commit()
+            return existing["id"], False
+        now = now_iso()
+        job_id = conn.execute(
+            "INSERT INTO jobs(kind, status, stage, progress, message, episode_id, created_at, updated_at) "
+            "VALUES (?, 'queued', 'queued', 0, ?, ?, ?, ?)",
+            (kind, message, episode_id, now, now),
+        ).lastrowid
+        conn.commit()
+        return job_id, True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def update_job(job_id: int, **fields: Any) -> None:

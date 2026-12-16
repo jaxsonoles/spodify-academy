@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 
+import requests
 from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid02, b64urlencode
 from pywebpush import WebPushException, webpush
@@ -34,8 +36,16 @@ def _vapid() -> Vapid02:
         if not path.exists():
             v = Vapid02()
             v.generate_keys()
-            v.save_key(str(path))
-            path.chmod(0o600)
+            tmp = path.with_suffix(".pem.tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(v.private_pem())
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            os.replace(tmp, path)
         return Vapid02.from_file(str(path))
 
 
@@ -96,6 +106,8 @@ def send_all(title: str, body: str, *, url: str = "/", tag: str = "academy") -> 
                     unsubscribe(endpoint)
                 else:
                     log.warning("push to %s failed: %s", endpoint[:60], e)
-            except netsafe.UnsafeURLError as e:
-                log.warning("push to %s refused: %s", endpoint[:60], e)
+            except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+                log.warning("push to %s failed: %s", endpoint[:60], e)
+            except Exception as e:  # noqa: BLE001 — one bad device must not abort others
+                log.warning("push to %s failed unexpectedly: %s", endpoint[:60], e)
     return sent

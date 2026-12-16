@@ -34,13 +34,9 @@ _SOURCE_MESSAGES = {
 
 def start_quiz_job(episode_id: int, *, question_count: int | None = None, focus: str | None = None) -> dict:
     """Queue a quiz for the episode, or return the one already in progress."""
-    with tx() as conn:
-        get_episode(conn, episode_id)
-        existing = jobs.active_job_for(conn, "quiz", episode_id)
-    if existing:
-        return existing
-    job_id = jobs.create_job("quiz", episode_id=episode_id)
-    jobs.submit(job_id, lambda ctx: make_quiz(ctx, episode_id, requested=question_count, focus=focus))
+    job_id, created = jobs.create_job_if_inactive("quiz", episode_id=episode_id, verify_episode=True)
+    if created:
+        jobs.submit(job_id, lambda ctx: make_quiz(ctx, episode_id, requested=question_count, focus=focus))
     return jobs.get_job(job_id)
 
 
@@ -177,12 +173,9 @@ class _Heartbeat:
 # ── Spotify sync ────────────────────────────────────────────────────────────
 
 def start_sync_job() -> dict:
-    with tx() as conn:
-        existing = jobs.active_job_for(conn, "sync")
-    if existing:
-        return existing
-    job_id = jobs.create_job("sync", message="Checking Spotify…")
-    jobs.submit(job_id, sync_spotify)
+    job_id, created = jobs.create_job_if_inactive("sync", message="Checking Spotify…")
+    if created:
+        jobs.submit(job_id, sync_spotify)
     return jobs.get_job(job_id)
 
 

@@ -38,6 +38,12 @@ async def lifespan(app: FastAPI):
     failed = jobs.fail_stale_jobs()
     if failed:
         log.warning("marked %d interrupted job(s) as failed", failed)
+    if "localhost" in settings.contact_email.lower():
+        log.warning(
+            "ACADEMY_CONTACT_EMAIL is %r; some web-push services may reject a localhost contact — "
+            "set a real mailto: email or https: URL in .env",
+            settings.contact_email,
+        )
     task = asyncio.create_task(scheduler.run_forever()) if settings.scheduler_enabled else None
     yield
     if task:
