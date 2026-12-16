@@ -223,11 +223,17 @@ def _verify_by_date(q: EpisodeQuery, scored: list, say: Progress) -> list:
     maybe = [
         s for s in scored
         if s[0] >= matching.DATE_VERIFY_MIN_SCORE
+        and not matching.numbers_conflict(q.title, s[1].get("title") or "")
         and matching.channel_matches(q.show_name, s[1].get("channel"))
         and matching.duration_ok(q.duration_s, s[1].get("duration_s"))
     ]
     out = []
-    for score, v, _ in sorted(maybe, key=lambda s: -s[0])[:2]:
+    ranked_maybe = sorted(
+        maybe,
+        key=lambda s: matching.youtube_rank_key(s[0], q.release_date, q.duration_s, s[1]),
+        reverse=True,
+    )
+    for score, v, _ in ranked_maybe[:2]:
         try:
             meta = youtube.video_metadata(v["id"])
         except youtube.YouTubeError:
@@ -236,6 +242,7 @@ def _verify_by_date(q: EpisodeQuery, scored: list, say: Progress) -> list:
         if days is not None and days <= matching.DATE_VERIFY_MAX_DAYS:
             say(f"Matched {_describe_video(v)} by channel, duration and date")
             out.append((score, {**v, "upload_date": meta.get("upload_date"), "_verified_by_date": True}, None))
+    out.sort(key=lambda s: matching.youtube_rank_key(s[0], q.release_date, q.duration_s, s[1]), reverse=True)
     return out
 
 
@@ -267,7 +274,11 @@ def _search_youtube(q: EpisodeQuery, say: Progress, reasons: list[str]) -> tuple
             scored.append((score, v, why))
         if any(why is None for _, _, why in scored):
             break  # good candidate found; skip the broader queries
-    accepted = sorted((s for s in scored if s[2] is None), key=lambda s: -s[0])
+    accepted = sorted(
+        (s for s in scored if s[2] is None),
+        key=lambda s: matching.youtube_rank_key(s[0], q.release_date, q.duration_s, s[1]),
+        reverse=True,
+    )
     if not accepted and q.release_date:
         accepted = _verify_by_date(q, scored, say)
     failed: list[dict] = []

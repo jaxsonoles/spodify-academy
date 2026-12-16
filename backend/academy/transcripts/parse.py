@@ -21,7 +21,7 @@ _ANNOTATION = re.compile(
     r"|♪+[^♪]{0,200}♪+|♪+",
     re.IGNORECASE,
 )
-_TAG = re.compile(r"<[^>]+>")
+_TAG = re.compile(r"</?[a-zA-Z][^>]*>")
 _SPEAKER_ARROWS = re.compile(r"(^|\s)>>+\s*")
 _WS = re.compile(r"\s+")
 
@@ -30,10 +30,10 @@ def clean_caption_text(text: str) -> str:
     """Strip markup, non-speech annotations and HTML entities from one caption cue."""
     if not text:
         return ""
+    text = _TAG.sub(" ", text)
     # Entities may be double-encoded (&amp;#39;) in some caption tracks.
     for _ in range(2):
         text = html.unescape(text)
-    text = _TAG.sub(" ", text)
     text = _ANNOTATION.sub(" ", text)
     text = _SPEAKER_ARROWS.sub(" ", text)
     text = text.replace("​", "").replace("\xa0", " ")

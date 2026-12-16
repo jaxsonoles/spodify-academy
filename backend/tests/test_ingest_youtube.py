@@ -103,3 +103,50 @@ def test_channel_matches():
     assert matching.channel_matches("Lex Fridman Podcast", "Lex Fridman")
     assert matching.channel_matches("The Rest Is History", "The Rest Is History")
     assert not matching.channel_matches("Huberman Lab", "Some Clips Channel")
+
+
+def test_episode_and_part_number_conflicts_are_rejected():
+    # Differing episode / part / season numbers must be rejected on both YouTube and RSS.
+    for a, b in [
+        ("Episode 1: Foundations of Sleep", "Episode 2: Foundations of Sleep"),
+        ("Watergate (Part 1)", "Watergate (Part 2)"),
+        ("Watergate Part I", "Watergate Part II"),
+        ("Watergate Part 1 of 3", "Watergate Part 2 of 3"),
+        ("#504 – Russia-Ukraine War", "Russia-Ukraine War | Lex Fridman #505"),
+        ("S1E1 Pilot Episode", "S1E2 Pilot Episode"),
+        ("729. Watergate: Nixon (Part 1)", "729. Watergate: Nixon (Part 2)"),
+    ]:
+        _, yt_why = matching.score_youtube_candidate(a, None, 3600, _video(b, 3600))
+        assert yt_why and "differs" in yt_why, (a, b, yt_why)
+        _, rss_why = matching.score_rss_item(a, "2026-01-01", 3600, {"title": b, "release_date": "2026-01-01", "duration_s": 3600})
+        assert rss_why and "differs" in rss_why, (a, b, rss_why)
+
+    # Matching numbers (including Roman vs digit) or number only on one side are accepted.
+    assert matching.numbers_conflict("Watergate Part I", "Watergate (Part 1)") is None
+    assert matching.numbers_conflict("729. Watergate (Part 1)", "Watergate (Part 1)") is None
+    assert matching.numbers_conflict("Episode 12: The Science of Sleep", "The Science of Sleep") is None
+
+
+def test_rss_rejects_mismatched_duration_even_on_exact_title():
+    item = {"title": "The Science of Sleep", "release_date": "2026-12-07", "duration_s": 600}
+    _, why = matching.score_rss_item("The Science of Sleep", "2026-12-07", 5400, item)
+    assert why and "duration" in why
+
+
+def test_uncapped_scores_and_proximity_tie_breaking():
+    # Channel match bonus is not capped at 100 before comparing.
+    s_ch, w1 = matching.score_youtube_candidate("The Science of Sleep", "Test Show", 3600, _video("The Science of Sleep", 3600, "Test Show"))
+    s_no, w2 = matching.score_youtube_candidate("The Science of Sleep", "Test Show", 3600, _video("The Science of Sleep", 3600, "Other"))
+    assert w1 is None and w2 is None and s_ch > s_no
+
+    # RSS score bonuses (+5 date, +3 duration) are not capped at 100 before comparing.
+    it_exact = {"title": "The Science of Sleep", "release_date": "2026-12-07", "duration_s": 5400}
+    it_old = {"title": "The Science of Sleep", "release_date": "2025-01-01", "duration_s": 5400}
+    sc_exact, w1 = matching.score_rss_item("The Science of Sleep", "2026-12-07", 5400, it_exact)
+    sc_old, w2 = matching.score_rss_item("The Science of Sleep", "2026-12-07", 5400, it_old)
+    assert w1 is None and w2 is None and sc_exact > sc_old
+
+    # Equal scores break ties by date and duration proximity.
+    it_near = {"title": "The Science of Sleep", "release_date": "2026-12-07", "duration_s": 5390}
+    it_far = {"title": "The Science of Sleep", "release_date": "2026-12-09", "duration_s": 5100}
+    assert matching.rss_rank_key(sc_exact, "2026-12-07", 5400, it_near) > matching.rss_rank_key(sc_exact, "2026-12-07", 5400, it_far)

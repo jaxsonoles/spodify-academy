@@ -16,7 +16,7 @@ import httpx
 from rapidfuzz import fuzz
 
 from . import netsafe
-from .transcripts.matching import normalize_title, score_rss_item
+from .transcripts.matching import normalize_title, rss_rank_key, score_rss_item
 
 log = logging.getLogger(__name__)
 
@@ -284,11 +284,14 @@ def match_feed_episode(
             if it["guid"] == guid:
                 return dict(it), 100.0, "guid"
     best: dict | None = None
+    best_key: tuple | None = None
     best_score, best_reason = 0.0, "feed has no episodes"
     for it in items:
         score, reason = score_rss_item(title, release_date, duration_s, it, show_name)
-        if reason is None and score > best_score:
-            best, best_score, best_reason = it, score, "title"
+        if reason is None:
+            key = rss_rank_key(score, release_date, duration_s, it)
+            if best_key is None or key > best_key:
+                best, best_key, best_score, best_reason = it, key, score, "title"
         elif best is None and score > best_score:
             best_score, best_reason = score, reason or ""
     if best is None:

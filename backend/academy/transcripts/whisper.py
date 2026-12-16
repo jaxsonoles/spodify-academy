@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -40,8 +41,11 @@ CHUNK_S = 20 * 60
 MIN_WORDS_PER_MIN = 15
 SAMPLE_RATE = 16000
 MAX_AUDIO_BYTES = 800_000_000
+MAX_YT_AUDIO_BYTES = 600_000_000
+MAX_AUDIO_DURATION_S = 5 * 3600
 _model = None
 _model_name: str | None = None
+_transcribe_lock = threading.RLock()
 
 
 class WhisperUnavailable(Exception):
@@ -67,16 +71,17 @@ def available() -> bool:
 
 def _get_model():
     global _model, _model_name
-    name = model_name()
-    if _model is None or _model_name != name:
-        from faster_whisper import WhisperModel
+    with _transcribe_lock:
+        name = model_name()
+        if _model is None or _model_name != name:
+            from faster_whisper import WhisperModel
 
-        threads = int(os.environ.get("ACADEMY_WHISPER_THREADS") or max(2, (os.cpu_count() or 4) - 2))
-        root = settings.data_dir / "models"
-        root.mkdir(parents=True, exist_ok=True)
-        _model = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=threads, download_root=str(root))
-        _model_name = name
-    return _model
+            threads = int(os.environ.get("ACADEMY_WHISPER_THREADS") or max(2, (os.cpu_count() or 4) - 2))
+            root = settings.data_dir / "models"
+            root.mkdir(parents=True, exist_ok=True)
+            _model = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=threads, download_root=str(root))
+            _model_name = name
+        return _model
 
 
 def _download_url(url: str, dest: Path, progress: Callable[[str], None]) -> None:
@@ -117,9 +122,21 @@ def _download_youtube_audio(video_id: str, tmpdir: Path) -> Path:
 
     from ..youtube import js_runtimes
 
+    rejected: list[str] = []
+
+    def _match_filter(info, *, incomplete=False):
+        dur = info.get("duration")
+        if dur and dur > MAX_AUDIO_DURATION_S:
+            msg = f"audio is longer than {MAX_AUDIO_DURATION_S // 3600} hours"
+            rejected.append(msg)
+            return msg
+        return None
+
     opts = {
         "quiet": True, "no_warnings": True, "noprogress": True, "format": "bestaudio/best", "noplaylist": True,
         "js_runtimes": js_runtimes(),
+        "max_filesize": MAX_YT_AUDIO_BYTES,
+        "match_filter": _match_filter,
         "outtmpl": str(tmpdir / "yt.%(ext)s"), "socket_timeout": 30, "retries": 2,
     }
     try:
@@ -127,16 +144,21 @@ def _download_youtube_audio(video_id: str, tmpdir: Path) -> Path:
             ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
     except DownloadError as e:
         raise WhisperUnavailable(f"couldn't download the YouTube audio ({str(e).removeprefix('ERROR: ')[:160]})") from e
+    if rejected:
+        raise WhisperUnavailable(f"YouTube audio refused ({rejected[0]})")
     files = [p for p in tmpdir.iterdir() if p.name.startswith("yt.")]
     if not files:
-        raise WhisperUnavailable("could not download the YouTube audio")
+        raise WhisperUnavailable("YouTube audio could not be downloaded (may exceed the 600 MB size limit)")
+    if files[0].stat().st_size > MAX_YT_AUDIO_BYTES:
+        files[0].unlink(missing_ok=True)
+        raise WhisperUnavailable("YouTube audio file is too large to transcribe")
     return files[0]
 
 
 def _to_wav(src: Path, dest: Path) -> float:
     proc = subprocess.run(
         ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i", str(src),
-         "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(dest)],
+         "-t", str(MAX_AUDIO_DURATION_S + 1), "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(dest)],
         capture_output=True, text=True, timeout=1800,
     )
     if proc.returncode != 0:
@@ -179,31 +201,36 @@ def transcribe(
         wav = tmp / "audio.wav"
         total_s = _to_wav(src, wav)
         src.unlink(missing_ok=True)
-        say(f"Loading speech model ({model_name()})")
-        model = _get_model()
+        if total_s > MAX_AUDIO_DURATION_S:
+            raise WhisperUnavailable(
+                f"episode audio is too long to transcribe locally ({total_s / 3600:.1f} h; max {MAX_AUDIO_DURATION_S // 3600} h)"
+            )
         segments: list[Segment] = []
         language = None
         last_say = 0.0
-        with wave.open(str(wav)) as w:
-            offset = 0.0
-            while True:
-                frames = w.readframes(CHUNK_S * SAMPLE_RATE)
-                if not frames:
-                    break
-                audio = np.frombuffer(frames, np.int16).astype(np.float32) / 32768.0
-                lang = "en" if model_name().endswith(".en") else None
-                segs, info = model.transcribe(audio, language=lang, beam_size=1, vad_filter=True)
-                language = language or info.language
-                for s in segs:
-                    segments.append(Segment(start=offset + s.start, text=s.text.strip()))
-                    done = offset + s.end
-                    if total_s and time.monotonic() - last_say > 5:
-                        last_say = time.monotonic()
-                        say(f"Transcribing audio locally… {format_timestamp(done)} of {format_timestamp(total_s)} "
-                            f"({min(99, int(100 * done / total_s))}%)")
-                offset += len(audio) / SAMPLE_RATE
-                if total_s > offset + 60:  # more to come: give up early on audio without speech
-                    _check_speech(segments, offset)
+        with _transcribe_lock:
+            say(f"Loading speech model ({model_name()})")
+            model = _get_model()
+            with wave.open(str(wav)) as w:
+                offset = 0.0
+                while True:
+                    frames = w.readframes(CHUNK_S * SAMPLE_RATE)
+                    if not frames:
+                        break
+                    audio = np.frombuffer(frames, np.int16).astype(np.float32) / 32768.0
+                    lang = "en" if model_name().endswith(".en") else None
+                    segs, info = model.transcribe(audio, language=lang, beam_size=1, vad_filter=True)
+                    language = language or info.language
+                    for s in segs:
+                        segments.append(Segment(start=offset + s.start, text=s.text.strip()))
+                        done = offset + s.end
+                        if total_s and time.monotonic() - last_say > 5:
+                            last_say = time.monotonic()
+                            say(f"Transcribing audio locally… {format_timestamp(done)} of {format_timestamp(total_s)} "
+                                f"({min(99, int(100 * done / total_s))}%)")
+                    offset += len(audio) / SAMPLE_RATE
+                    if total_s > offset + 60:  # more to come: give up early on audio without speech
+                        _check_speech(segments, offset)
     segments = dedupe_segments(segments, drop_overlap=False)
     if not segments:
         raise WhisperUnavailable("no speech in the audio — is it silent or music only?")

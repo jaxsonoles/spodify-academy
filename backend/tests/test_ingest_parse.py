@@ -20,6 +20,10 @@ def test_clean_caption_text_strips_annotations_and_entities():
     assert clean_caption_text(">> HOST: hello (laughter) there") == "HOST: hello there"
     assert clean_caption_text("<c>tagged</c>   text\n") == "tagged text"
     assert clean_caption_text("[Applause]") == ""
+    # Escaped angle brackets must survive (tags stripped before html.unescape).
+    assert clean_caption_text("x &lt; 5 and y &gt; 10") == "x < 5 and y > 10"
+    assert clean_caption_text("<b>x &lt; 5</b> and <i>y &gt; 10</i>") == "x < 5 and y > 10"
+    assert parse_text_transcript("<p>x &lt; 5 and y &gt; 10</p>", is_html=True)[0].text == "x < 5 and y > 10"
 
 
 def test_dedupe_rolling_auto_captions():

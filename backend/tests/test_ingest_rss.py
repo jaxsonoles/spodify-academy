@@ -79,6 +79,22 @@ def test_match_feed_episode_by_title_and_guid(feed):
     assert item is None and "no episode" in note
 
 
+def test_match_feed_episode_rejects_wrong_part_and_breaks_ties(monkeypatch):
+    items = [
+        {"guid": "p2", "title": "Watergate (Part 2)", "release_date": "2026-12-07", "duration_s": 3600, "transcript_urls": []},
+        {"guid": "p1-far", "title": "Watergate (Part 1)", "release_date": "2026-12-09", "duration_s": 3800, "transcript_urls": []},
+        {"guid": "p1-exact", "title": "Watergate (Part 1)", "release_date": "2026-12-07", "duration_s": 3605, "transcript_urls": []},
+    ]
+    monkeypatch.setattr(podcasts, "_load_feed", lambda url: ({"title": "History"}, items))
+    item, _, _ = podcasts.match_feed_episode("x", "Watergate (Part 1)", "2026-12-07", 3600)
+    assert item["guid"] == "p1-exact"
+
+    # When only Part 2 exists, searching for Part 1 must return None (not Part 2).
+    monkeypatch.setattr(podcasts, "_load_feed", lambda url: ({"title": "History"}, [items[0]]))
+    item, _, _ = podcasts.match_feed_episode("x", "Watergate (Part 1)", "2026-12-07", 3600)
+    assert item is None
+
+
 def test_transcript_link_preference():
     _, items = podcasts.parse_feed(FEED)
     ranked = sorted(items[0]["transcript_urls"], key=tr._rank_transcript_link)
