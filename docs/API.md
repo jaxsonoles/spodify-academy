@@ -134,7 +134,7 @@ interface Job {
 - `PATCH /api/episodes/{id}` `{ subject_id?: number, subject_name?: string }` → `EpisodeDetail` (subject_name creates the subject if new)
 - `DELETE /api/episodes/{id}` → `{ ok: true }`
 - `GET /api/episodes/{id}/transcript` → `{ source: string; segments: { start: number; text: string }[] }`
-- `POST /api/episodes/{id}/quiz` `{ question_count?: number, focus?: string }` → `Job` — fetches the transcript if missing, then generates a quiz (also sets subject/topics/guide on the first run). If a quiz already exists, generates a fresh set avoiding earlier questions.
+- `POST /api/episodes/{id}/quiz` `{ question_count?: number, focus?: string }` → `Job` — fetches the transcript if missing, then generates a quiz (also sets subject/topics/guide on the first run). If a quiz already exists, generates a fresh set avoiding earlier questions. If a quiz job for the episode is already queued or running, returns that job instead of starting another. For a Spotify episode still `in_progress`, only the part before the resume point is quizzed.
 - `POST /api/import/youtube` `{ url: string, make_quiz?: boolean (default true) }` → `{ episode: EpisodeSummary, job: Job | null }`
 - `GET /api/search/podcasts?q=` → `{ itunes_id: number, title: string, publisher: string, image_url: string, feed_url: string }[]`
 - `GET /api/search/episodes?feed_url=` → `{ guid: string, title: string, release_date: string, duration_s: number | null, image_url: string | null, has_transcript: boolean }[]`
@@ -161,9 +161,15 @@ interface Job {
     key_points: string[];             // short answer rubric
     explanation: string;
     quote: string | null; timestamp_s: number | null;
+    repeat: boolean;                  // true for a re-ask (see below): practice only
   }
   ```
-- `POST /api/attempts/{id}/self-grade` `{ question_id, score: 0 | 0.5 | 1 }` → `{ ok: true }`
+- `POST /api/attempts/{id}/self-grade` `{ question_id, score?: 0 | 0.5 | 1, key_points_hit?: number[] }` → `{ ok: true, score: number }`
+  — when `key_points_hit` (indexes into `key_points`) is sent the server derives the score: all hit → 1, at least half → 0.5, else 0. (Learners over-rate their own free recall; a checklist is more honest than a gut call.) `key_points_hit` wins when both are sent; `score` is for questions without key points. A short answer never self-graded counts as 0 at finish. Grading a re-ask returns `repeat: true` and doesn't change the score.
+- **Re-asks:** the player re-asks each missed question once more at the end of the session (successive relearning).
+  `answer` may therefore be called twice for the same question in one attempt; only the **first** answer counts toward
+  the score and the FSRS card. The response then carries `repeat: true`. (A third call overwrites the stored re-ask; a re-ask is accepted even after `finish`, but a first answer is not: 409.)
+- `POST /api/cards/{question_id}/suspend` `{ suspended: boolean }` → `{ ok: true }` — "don't ask me this again" (bad or trivial question). Suspended cards never appear in review and are left out of every due count and retention figure. `{ suspended: false }` undoes it.
 - `POST /api/attempts/{id}/finish` →
   ```ts
   {
@@ -184,7 +190,7 @@ Answering any question (episode quiz or review) updates that question's FSRS car
 ## Review (spaced repetition)
 
 - `GET /api/review/summary` → `{ due_count: number; due_by_subject: { subject: Subject; due: number }[]; next_due_at: string | null; new_cards: number }`
-- `POST /api/review/session` `{ limit?: number (default 20), subject_id?: number }` → `{ quiz_id, attempt_id, questions: Question[] }` — interleaved across episodes/subjects, high-confidence misses first, then most overdue.
+- `POST /api/review/session` `{ limit?: number (default: the daily goal), subject_id?: number }` → `{ quiz_id, attempt_id, questions: Question[] }` — interleaved across episodes/subjects, ordered by lowest current retrievability (most likely forgotten first). In review the player hides MCQ choices until the learner taps "Show choices" (recall before recognition).
 
 ## Subjects
 

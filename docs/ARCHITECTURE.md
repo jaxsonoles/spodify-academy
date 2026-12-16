@@ -141,12 +141,22 @@ transcript (250 min ≈ 55k tokens — fits Opus's context comfortably), episode
 metadata, the existing subject names (so the model reuses one when it fits), and
 the questions already asked for this episode (so retakes produce new ones).
 
-Question count scales with length: `clamp(round(minutes / 8) + 6, 10, 30)`.
-Tier mix ≈ 35% `core` (big ideas), 40% `detail` (things said once or twice:
-numbers, names, studies, examples), 25% `deep` (application, connecting ideas,
-the reasoning behind a claim). Type mix ≈ 70% `mcq`, 30% `short` (free recall,
-self-graded against the model answer). Sponsor reads and ad segments are never
-quizzed. Each question carries an explanation, a supporting quote and timestamp.
+Question count scales with length: `clamp(round(minutes / 8) + 6, 10, 25)`.
+Tier mix ≈ 35% `core` (big ideas), 35% `detail` (in-depth, specific things said
+once or twice: numbers, names, studies and their findings, mechanisms, examples),
+30% `deep` (why/how, applying and connecting ideas). Type mix ≈ 60% `mcq`, 40%
+`short` (free recall, self-graded by ticking off its 2–4 key points). MCQ
+distractors come from the episode itself (other claims, a number said nearby, the
+right finding pinned on the wrong person) and must be as long and specific as
+the right answer. Sponsor reads and ad segments are never quizzed. Each question
+carries an explanation, a verbatim supporting quote and a timestamp; after
+generation the quote is looked up in the transcript and `timestamp_s` is pinned
+to the segment that contains it (the model only sees ~30 s markers).
+
+For a Spotify episode that is `in_progress`, only the part heard is quizzed: the
+transcript is cut at `resume_s` and the prompt says so (the question count then
+scales with the minutes heard). Under 5 minutes heard, the job fails with a
+"listen a bit further" message.
 
 The `claude` CLI runs from `data/cli-cwd/` (empty dir, no CLAUDE.md) with
 `--model opus --output-format json --json-schema ... --allowed-tools "" --strict-mcp-config`.
@@ -156,5 +166,21 @@ The structured result is in the envelope's `structured_output` field.
 
 See `docs/LEARNING_SCIENCE.md` for the evidence. In short: quiz → immediate
 elaborated feedback → every question becomes an FSRS card → the daily review
-mixes due cards across subjects (interleaving) → high-confidence misses are
-scheduled first (hypercorrection) → grades per subject.
+mixes due cards across subjects, lowest retrievability first → misses are
+re-asked at the end of each session → grades per subject.
+
+FSRS (`srs.py`): `desired_retention 0.9`, no same-day learning or relearning
+steps, `maximum_interval 365` days. Rating: wrong → Again; half-right short
+answer or a correct guess (confidence 1) → Hard; correct with confidence 2, or an
+MCQ at confidence 3 → Good; Easy only for a fully correct short answer at
+confidence 3. Only the first answer to a question in an attempt is a review;
+re-asks are stored beside it (`answers.repeat_*`) and never change the score or
+the card. Suspended cards (`cards.suspended`) are never due.
+
+Reminders (`scheduler.py`): at most one push a day at `reminder_time`. Skipped
+when the user already studied today and nothing is due. The message names the
+due count, about `0.3 min × due` and a show (the one with the most due cards, or
+an episode the Spotify sync saw finished, which is folded into this push rather
+than sent on its own). Six wordings rotate. After 3 ignored pushes in a row (no
+study that day after the push) it only sends every other day, until the user
+studies again.

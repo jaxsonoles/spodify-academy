@@ -256,30 +256,34 @@ compared with extra study time
 
 | Principle | Feature | Status |
 |---|---|---|
-| Retrieval practice | Episode quiz generated from the transcript | Planned |
-| Retrieval practice / transfer | Retakes generate new questions on the same concepts | Planned |
-| Spacing | Every question becomes an FSRS card; daily review session | Planned |
-| Spacing | FSRS `desired_retention = 0.9`, no minute-scale learning steps | Planned |
-| Successive relearning | End-of-session re-ask of misses (max 2) | Planned |
-| Feedback | Correct answer, explanation, quote and timestamp after each answer | Planned |
-| Feedback / audio | Finish screen lists misses; "Replay this moment" link | Planned |
-| Recall > recognition | Type mix about 55/45 MCQ/short | Planned |
-| Recall > recognition | Recall-first MCQ in review (choices hidden until tap) | Planned |
-| Recall > recognition | Competitive distractors required in the generation prompt | Planned |
-| Self-grading accuracy | Idea-unit checklist from `key_points` | Planned |
-| Fluency illusions | Study guide locked until the first attempt or brain dump | Planned |
-| Learning vs. performance | Subject grade from delayed review accuracy; retention shown | Planned |
-| Hypercorrection / calibration | Confidence before feedback; emphasized high-confidence misses; calibration stats | Planned |
-| Confidence → memory strength | Answer → FSRS rating mapping (§4.1) | Planned |
-| Elaboration / mixed levels | Tiers 35/30/35 core/detail/deep; why/how deep prompts | Planned |
-| Load control | Suspend a card | Planned |
-| Audio / free recall | 2-minute brain dump + key-ideas checklist | Planned |
-| Audio / attention | At most 15 questions per sitting; part quizzes for episodes over 90 min | Planned |
-| Audio | Quiz only `[0, resume_ms]` for in-progress episodes | Planned |
-| Habit | Daily push at the chosen time, max 1/day, skipped if done; cue-based | Planned |
-| Notification fatigue | Rotating templates; back-off after ignored days | Planned |
-| Streaks | Low daily bar, weekly freeze, no "streak lost" | Planned |
-| Interleaving | Mixed-subject review (via due ordering) | Planned |
+| Retrieval practice | Episode quiz generated from the transcript | Implemented |
+| Retrieval practice / transfer | Retakes generate new questions | Implemented (new facts and angles; not deliberately re-testing the same concepts) |
+| Spacing | Every question becomes an FSRS card; daily review session | Implemented |
+| Spacing | FSRS `desired_retention = 0.9`, no same-day learning/relearning steps, max interval 365 days | Implemented |
+| Successive relearning | End-of-session re-ask of misses; only the first answer counts | Implemented (backend accepts re-asks; the frontend re-asks each miss once) |
+| Feedback | Correct answer, explanation, quote and timestamp after each answer | Implemented |
+| Feedback | Timestamp pinned to the transcript segment that contains the quote | Implemented |
+| Feedback / audio | Finish screen lists misses | Implemented |
+| Feedback / audio | "Replay this moment" link to `timestamp_s` | Planned (the timestamp is shown, not linked) |
+| Recall > recognition | Type mix 60/40 MCQ/short | Implemented (60/40 rather than 55/45) |
+| Recall > recognition | Recall-first MCQ in review (choices hidden until tap) | Implemented (frontend) |
+| Recall > recognition | Competitive distractors from the episode; correct choice not the longest | Implemented (prompt; measured in `docs/QUALITY_REPORT.md`) |
+| Self-grading accuracy | Idea-unit checklist from `key_points` (`key_points_hit`) | Implemented (backend + frontend) |
+| Fluency illusions | Study guide locked until the first attempt, with "Show anyway" | Implemented (frontend; unlocks on the first finished attempt) |
+| Learning vs. performance | Subject grade from delayed review accuracy; retention shown | Partly: retention is shown; the grade is still the quiz average (Planned) |
+| Hypercorrection / calibration | Confidence before feedback; emphasized high-confidence misses; calibration stats; no "overconfident first" ordering | Implemented |
+| Confidence → memory strength | Answer → FSRS rating mapping (§4.1) | Implemented |
+| Elaboration / mixed levels | Tiers 35/35/30 core/detail/deep; why/how deep prompts | Implemented (35/35/30, not 35/30/35: the user wants a strong detail tier) |
+| Load control | Suspend a card | Implemented (backend + frontend) |
+| Audio / free recall | 2-minute brain dump + key-ideas checklist | Implemented (frontend, client-side only: the result isn't stored; `POST /api/episodes/{id}/recall` is Planned) |
+| Audio / attention | At most 15 questions per sitting; part quizzes for episodes over 90 min | Planned (quizzes run up to 25 questions in one sitting) |
+| Audio / attention | Questions spread across the whole timeline | Implemented (prompt) |
+| Audio | Quiz only `[0, resume_s]` for in-progress Spotify episodes | Implemented |
+| Habit | Daily push at the chosen time, max 1/day, skipped if studied and nothing due | Implemented; the user-named cue (`reminder_cue`) is Planned |
+| Notification fatigue | 6 rotating, specific templates; every other day after 3 ignored pushes | Implemented; "stop after 7 + in-app banner" is Planned |
+| Notification fatigue | Spotify discoveries folded into the daily push | Implemented |
+| Streaks | Low daily bar, weekly freeze, no "streak lost" | Planned (a streak day is any answer; no freezes yet) |
+| Interleaving | Mixed-subject review, consecutive questions from different episodes where possible | Implemented |
 | Pretesting | Prequestions for the unheard remainder | Planned (later) |
 
 ---
