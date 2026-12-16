@@ -99,7 +99,7 @@ export default function Home() {
   const qc = useQueryClient();
   const { track } = useJobs();
   const { data, isLoading, error } = useQuery({ queryKey: ["home"], queryFn: api.home });
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, staleTime: 60_000 });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: !!data?.spotify_connected, staleTime: 60_000 });
 
   useEffect(() => {
     const s = params.get("spotify");
@@ -144,7 +144,7 @@ export default function Home() {
 
       {data && (
         <>
-          {!data.spotify_connected && settings.data && <div style={{ marginTop: 16 }}><SpotifyBanner configured={settings.data.spotify_configured} /></div>}
+          {!data.spotify_connected && <div style={{ marginTop: 16 }}><SpotifyBanner configured={data.spotify_configured} /></div>}
 
           {filter !== "subjects" && <DailyReviewCard data={data} />}
 
@@ -154,7 +154,7 @@ export default function Home() {
               title="Your first quiz is one link away"
               actions={
                 <>
-                  {!data.spotify_connected && settings.data?.spotify_configured !== false && <button className="btn btn-primary" onClick={() => api.spotifyLogin()}>Connect Spotify</button>}
+                  {!data.spotify_connected && data.spotify_configured && <button className="btn btn-primary" onClick={() => api.spotifyLogin()}>Connect Spotify</button>}
                   <Link to="/search" className="btn btn-outline">Paste a YouTube link</Link>
                 </>
               }

@@ -103,6 +103,7 @@ export interface Home {
   daily_goal: number;
   done_today: number;
   due_count: number;
+  spotify_configured: boolean;
   spotify_connected: boolean;
   recent: EpisodeSummary[];
   continue_learning: EpisodeSummary[];
@@ -166,6 +167,7 @@ export interface FeedEpisode {
   duration_s: number | null;
   image_url: string | null;
   has_transcript: boolean;
+  episode_id: number | null;
 }
 
 export interface Transcript {
@@ -224,6 +226,7 @@ export interface AttemptResult {
   overconfident: number;
   next_review_at: string | null;
   subject: Subject | null;
+  episode: { id: number; title: string; image_url: string | null; show_name: string | null } | null;
   streak_days: number;
 }
 

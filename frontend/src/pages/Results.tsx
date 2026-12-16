@@ -52,9 +52,7 @@ export default function Results() {
   const session = loadSession(attemptId);
   const { data: r, error } = useQuery({ queryKey: ["attempt", attemptId], queryFn: () => api.attempt(attemptId) });
   const retake = useStartQuiz();
-  // Opened from history (no player session): the quiz tells us which episode this was.
-  const quiz = useQuery({ queryKey: ["quiz", r?.quiz_id], queryFn: () => api.quiz(r!.quiz_id), enabled: !!r && !session, staleTime: Infinity });
-  const ep = quiz.data?.episode ?? null;
+  const ep = r?.episode ?? null;
   const episodeId = session?.episode_id ?? ep?.id ?? null;
   const title = session?.title ?? ep?.title ?? r?.subject?.name ?? "";
 

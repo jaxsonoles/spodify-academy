@@ -250,12 +250,15 @@ function result(a: MAttempt): AttemptResult {
   const total = qs.length;
   const pct = a.score_pct ?? (total ? Math.round((sum / total) * 100) : 0);
   const quiz = state.quizzes.find((z) => z.id === a.quiz_id)!;
-  const ep = episodes.find((e) => e.id === (quiz.episode_id ?? qs[0]?.episode_id));
+  const quizEp = quiz.episode_id ? episodes.find((e) => e.id === quiz.episode_id) ?? null : null;
+  const ep = quizEp ?? episodes.find((e) => e.id === qs[0]?.episode_id);
   const s = subjects.find((x) => x.id === ep?.subject_id);
   return {
     attempt_id: a.id, quiz_id: a.quiz_id, score_pct: pct, correct: a.correct ?? Math.round(sum * 10) / 10, total: a.total ?? total, grade: letter(pct),
     by_tier, missed, overconfident: over, next_review_at: new Date(Date.now() + 864e5 * (pct > 85 ? 4 : 1)).toISOString(),
-    subject: s ? subjectOut(s) : null, streak_days: 12,
+    subject: s ? subjectOut(s) : null,
+    episode: quizEp ? { id: quizEp.id, title: quizEp.title, image_url: quizEp.image_url, show_name: quizEp.show_name } : null,
+    streak_days: 12,
   };
 }
 
@@ -269,7 +272,7 @@ on("GET", /^\/api\/home$/, () => {
   const home: Home = {
     greeting: h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening",
     streak_days: 12, studied_today: state.doneToday > 0, daily_goal: state.settings.daily_goal, done_today: state.doneToday,
-    due_count: dueQuestions().length, spotify_connected: state.spotify_connected,
+    due_count: dueQuestions().length, spotify_configured: state.settings.spotify_configured, spotify_connected: state.spotify_connected,
     recent: state.spotify_connected ? [...episodes].sort((a, b) => b.added_at.localeCompare(a.added_at)).slice(0, 12).map(summary) : episodes.filter((e) => e.source !== "spotify").map(summary),
     continue_learning: episodes.map(summary).filter((e) => e.quiz_status === "ready" && (e.last_score ?? 100) < 85),
     subjects: subjects.map(subjectOut),
@@ -388,6 +391,7 @@ on("GET", /^\/api\/search\/podcasts$/, (_m, _b, url) => {
 on("GET", /^\/api\/search\/episodes$/, () =>
   ["The Hidden Cost of Multitasking", "Why We Forget (And How Not To)", "Interview: The Memory Champion", "Stress, Cortisol and Learning", "The Default Mode Network", "Neuroplasticity After 40"].map((title, i) => ({
     guid: `guid-${i}`, title, release_date: new Date(Date.now() - i * 7 * 864e5).toISOString().slice(0, 10), duration_s: 2400 + i * 611, image_url: null, has_transcript: i % 2 === 0,
+    episode_id: episodes.find((e) => e.title.trim().toLowerCase() === title.toLowerCase())?.id ?? null,
   })));
 
 on("POST", /^\/api\/import\/rss$/, (_m, b) => {

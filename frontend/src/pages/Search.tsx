@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Clipboard, FileText, Link2, Music2, Podcast, RefreshCw, Search as SearchIcon, Sparkles, X, MonitorPlay } from "lucide-react";
 import { api } from "../api/client";
 import type { FeedEpisode, PodcastHit } from "../api/types";
@@ -101,16 +101,15 @@ function PodcastMode() {
   const dq = useDebounced(q.trim());
   const [show, setShow] = useState<PodcastHit | null>(null);
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const { track } = useJobs();
   const shows = useQuery({ queryKey: ["search", "podcasts", dq], queryFn: () => api.searchPodcasts(dq), enabled: dq.length >= 2 });
   const eps = useQuery({ queryKey: ["search", "episodes", show?.feed_url], queryFn: () => api.searchEpisodes(show!.feed_url), enabled: !!show });
-  // Episodes already in the library open instead of importing again (matched by title; feed results carry no episode id).
-  const library = useQuery({ queryKey: ["episodes", "all"], queryFn: () => api.episodes({ filter: "all" }), enabled: !!show });
-  const owned = useMemo(() => new Map((library.data ?? []).map((e) => [e.title.trim().toLowerCase(), e.id])), [library.data]);
   const imp = useMutation({
     mutationFn: (e: FeedEpisode) => api.importRss(show!.feed_url, e.guid, true),
     onSuccess: (r) => {
       if (r.job) track(r.job);
+      qc.invalidateQueries({ queryKey: ["search", "episodes", show?.feed_url] });
       toast.success("Added. Making your quiz now.");
       navigate(`/episodes/${r.episode.id}`);
     },
@@ -141,8 +140,8 @@ function PodcastMode() {
                   {e.has_transcript && <span className="pill-badge green" style={{ marginLeft: 8 }}><FileText size={10} /> Transcript</span>}
                 </div>
               </div>
-              {owned.has(e.title.trim().toLowerCase()) ? (
-                <Link to={`/episodes/${owned.get(e.title.trim().toLowerCase())}`} className="btn btn-tinted btn-sm">Open</Link>
+              {e.episode_id !== null ? (
+                <Link to={`/episodes/${e.episode_id}`} className="btn btn-tinted btn-sm">Open</Link>
               ) : (
                 <button className="btn btn-white btn-sm" disabled={imp.isPending} onClick={() => imp.mutate(e)}>
                   {imp.isPending && imp.variables?.guid === e.guid ? <span className="spinner" /> : "Quiz it"}
@@ -182,7 +181,6 @@ function PodcastMode() {
 
 function SpotifyMode() {
   const home = useQuery({ queryKey: ["home"], queryFn: api.home });
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, staleTime: 60_000 });
   const eps = useQuery({ queryKey: ["episodes", "unquizzed"], queryFn: () => api.episodes({ filter: "unquizzed" }) });
   const { track } = useJobs();
   const sync = useMutation({ mutationFn: api.spotifySync, onSuccess: (j) => { track(j); toast("Syncing your Spotify history…"); } });
@@ -192,7 +190,7 @@ function SpotifyMode() {
         icon={<Music2 size={32} />}
         title="Connect Spotify"
         actions={
-          settings.data?.spotify_configured === false
+          !home.data.spotify_configured
             ? <Link to="/settings" className="btn btn-primary">Set up in Settings</Link>
             : <button className="btn btn-primary" onClick={() => api.spotifyLogin()}>Connect Spotify</button>
         }
