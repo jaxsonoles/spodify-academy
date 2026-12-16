@@ -489,15 +489,21 @@ def test_push_subscriptions(app_env, monkeypatch):
 
 
 def test_spotify_sync_and_fresh_episode_push(app_env, monkeypatch):
+    from academy import spotify as spotify_mod
+
     c = app_env.client
     assert c.post("/api/spotify/sync").status_code == 400
     history = [{"spotify_id": "s1", "title": "Old one", "show_name": "Show", "show_id": "x", "publisher": "P",
                 "description": "d", "image_url": None, "duration_ms": 1_800_000, "release_date": "2024-03",
                 "resume_ms": 0, "fully_played": True, "url": "https://open.spotify.com/episode/s1"}]
-    spotify = types.ModuleType("academy.spotify")
-    spotify.listening_history = lambda limit=50: list(history)
-    monkeypatch.setitem(sys.modules, "academy.spotify", spotify)
+    monkeypatch.setattr(spotify_mod, "listening_history", lambda limit=50: list(history))
     set_setting("spotify_user", {"display_name": "J", "image_url": None})
+    # Without a refresh token, spotify_connected must be False everywhere.
+    assert c.get("/api/home").json()["spotify_connected"] is False
+    assert c.get("/api/settings").json()["spotify_connected"] is False
+    set_setting("spotify_token", {"access_token": "AT", "refresh_token": "RT", "expires_at": int(time.time()) + 3600})
+    assert c.get("/api/home").json()["spotify_connected"] is True
+    assert c.get("/api/settings").json()["spotify_connected"] is True
 
     job = wait_job(c, c.post("/api/spotify/sync").json()["id"])
     assert job["status"] == "done" and job["message"] == "1 new episode, 0 updated"
@@ -530,6 +536,53 @@ def test_spotify_sync_and_fresh_episode_push(app_env, monkeypatch):
 
     assert c.post("/api/spotify/disconnect").json() == {"ok": True}
     assert c.get("/api/settings").json()["spotify_connected"] is False
+    assert get_setting("spotify_user") is None and get_setting("spotify_token") is None
+
+
+def test_spotify_oauth_state_ttl_stray_callback_and_orphan_cleanup(app_env, monkeypatch):
+    from academy import spotify as spotify_mod
+    from academy.api import spotify as spotify_api
+    from academy.db import get_setting
+
+    c = app_env.client
+    monkeypatch.setattr(
+        spotify_api,
+        "settings",
+        types.SimpleNamespace(spotify_configured=True),
+    )
+    monkeypatch.setattr(spotify_mod, "authorize_url", lambda st: f"https://accounts.spotify.com/authorize?state={st}")
+    monkeypatch.setattr(spotify_mod, "listening_history", lambda limit=50: [])
+
+    # Start login → stores {state, exp} with ~10 min TTL.
+    r = c.get("/api/spotify/login", follow_redirects=False)
+    assert r.status_code == 302
+    stored = get_setting(spotify_api.STATE_KEY)
+    assert isinstance(stored, dict) and isinstance(stored["state"], str)
+    assert time.time() + 500 < stored["exp"] <= time.time() + 605
+
+    # A stray callback with the wrong state must NOT wipe the in-flight state.
+    stray = c.get("/api/spotify/callback", params={"code": "abc", "state": "wrong"}, follow_redirects=False)
+    assert stray.status_code == 302 and stray.headers["location"] == "/?spotify=error"
+    assert get_setting(spotify_api.STATE_KEY) == stored
+
+    # If current_user() fails after exchange_code(), no orphan token remains.
+    def fake_exchange(code):
+        set_setting("spotify_token", {"access_token": "AT", "refresh_token": "RT", "expires_at": int(time.time()) + 3600})
+        return get_setting("spotify_token")
+
+    monkeypatch.setattr(spotify_mod, "exchange_code", fake_exchange)
+    monkeypatch.setattr(spotify_mod, "current_user", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    fail = c.get("/api/spotify/callback", params={"code": "abc", "state": stored["state"]}, follow_redirects=False)
+    assert fail.status_code == 302 and fail.headers["location"] == "/?spotify=error"
+    assert get_setting(spotify_api.STATE_KEY) is None
+    assert not spotify_mod.is_connected()
+    assert get_setting("spotify_token") is None and get_setting("spotify_user") is None
+
+    # Expired state is rejected and cleared.
+    set_setting(spotify_api.STATE_KEY, {"state": "expired-st", "exp": time.time() - 1})
+    exp_resp = c.get("/api/spotify/callback", params={"code": "abc", "state": "expired-st"}, follow_redirects=False)
+    assert exp_resp.status_code == 302 and exp_resp.headers["location"] == "/?spotify=error"
+    assert get_setting(spotify_api.STATE_KEY) is None
 
 
 def _seed_due_cards(n_cards: int, show: str = "Huberman Lab") -> None:

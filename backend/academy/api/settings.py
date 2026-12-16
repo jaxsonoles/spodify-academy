@@ -11,17 +11,17 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import push
+from .. import push, spotify
 from ..ai.provider import api_key
 from ..config import settings
 from ..db import get_setting, set_setting
-from ..pipeline import spotify_connected
 from ..prefs import pref
 
 router = APIRouter()
 
 
 def settings_payload() -> dict:
+    connected = spotify.is_connected()
     return {
         "ai_provider": pref("ai_provider"),
         "model": pref("model"),
@@ -32,8 +32,8 @@ def settings_payload() -> dict:
         "timezone": pref("timezone"),
         "questions_per_quiz": pref("questions_per_quiz"),
         "spotify_configured": settings.spotify_configured,
-        "spotify_connected": spotify_connected(),
-        "spotify_user": get_setting("spotify_user"),
+        "spotify_connected": connected,
+        "spotify_user": get_setting("spotify_user") if connected else None,
         "push_public_key": push.public_key(),
         "whisper_available": whisper_available(),
     }

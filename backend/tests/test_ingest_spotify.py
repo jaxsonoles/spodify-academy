@@ -113,10 +113,23 @@ def test_expired_token_is_refreshed_and_refresh_token_kept(monkeypatch, store):
 
 def test_revoked_refresh_disconnects(monkeypatch, store):
     connected(store, expires_in=-10)
+    store["spotify_user"] = {"display_name": "Jax", "image_url": None}
     use(monkeypatch, lambda req: httpx.Response(400, json={"error": "invalid_grant", "error_description": "Refresh token revoked"}))
     with pytest.raises(spotify.SpotifyAuthError, match="reconnect"):
         spotify.get_valid_token()
     assert "spotify_token" not in store
+    assert "spotify_user" not in store
+
+
+def test_invalid_client_refresh_does_not_disconnect(monkeypatch, store):
+    connected(store, expires_in=-10)
+    store["spotify_user"] = {"display_name": "Jax", "image_url": None}
+    use(monkeypatch, lambda req: httpx.Response(400, json={"error": "invalid_client", "error_description": "Bad client"}))
+    with pytest.raises(spotify.SpotifyAuthError, match="SPOTIFY_CLIENT_ID"):
+        spotify.get_valid_token()
+    assert "spotify_token" in store
+    assert "spotify_user" in store
+    assert spotify.is_connected()
 
 
 def test_401_refreshes_once_then_succeeds(monkeypatch, store):

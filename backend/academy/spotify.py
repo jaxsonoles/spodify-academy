@@ -32,6 +32,7 @@ AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
 TOKEN_KEY = "spotify_token"
+USER_KEY = "spotify_user"
 # Only what listening_history/current_user need. recently-played is not requested:
 # it never includes podcast episodes.
 SCOPES = ("user-read-playback-position", "user-library-read", "user-read-currently-playing")
@@ -50,6 +51,10 @@ class SpotifyError(Exception):
 
 class SpotifyAuthError(SpotifyError):
     """Not connected, or the connection was revoked/expired. The user must (re)connect."""
+
+    def __init__(self, message: str, *, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 def _client() -> httpx.Client:
@@ -103,9 +108,15 @@ def _token_request(data: dict) -> dict:
                 body = {}
             err, desc = body.get("error", ""), body.get("error_description", "")
             if err == "invalid_client":
-                raise SpotifyAuthError("Spotify rejected the client id/secret — check SPOTIFY_CLIENT_ID/SECRET")
+                raise SpotifyAuthError(
+                    "Spotify rejected the client id/secret — check SPOTIFY_CLIENT_ID/SECRET",
+                    code="invalid_client",
+                )
             if err == "invalid_grant":
-                raise SpotifyAuthError(f"Spotify login expired or was revoked — reconnect Spotify ({desc or err})")
+                raise SpotifyAuthError(
+                    f"Spotify login expired or was revoked — reconnect Spotify ({desc or err})",
+                    code="invalid_grant",
+                )
             raise SpotifyError(f"Spotify token request failed (HTTP {r.status_code}: {desc or err or r.text[:120]})")
         return r.json()
     raise SpotifyError(f"Could not reach Spotify ({last})")
@@ -139,6 +150,7 @@ def is_connected() -> bool:
 
 def disconnect() -> None:
     set_setting(TOKEN_KEY, None)
+    set_setting(USER_KEY, None)
 
 
 def _refresh(tok: dict) -> dict:
@@ -146,8 +158,9 @@ def _refresh(tok: dict) -> dict:
         raise SpotifyAuthError("Spotify is not connected")
     try:
         new = _token_request({"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]})
-    except SpotifyAuthError:
-        disconnect()  # revoked: show "Connect Spotify" again rather than failing forever
+    except SpotifyAuthError as e:
+        if e.code == "invalid_grant":
+            disconnect()  # revoked: show "Connect Spotify" again rather than failing forever
         raise
     return _store(new, previous=tok)
 

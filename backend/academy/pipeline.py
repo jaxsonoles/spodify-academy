@@ -214,12 +214,16 @@ def remember_fresh_episodes(episode_ids: list[int]) -> None:
 
 
 def spotify_connected() -> bool:
-    """True once the OAuth callback succeeded; the profile is stored at that point."""
-    return get_setting("spotify_user") is not None
+    """Single source of truth for Spotify connection state."""
+    from . import spotify
+
+    return spotify.is_connected()
 
 
 def disconnect_spotify() -> None:
-    """Forget tokens, profile and OAuth state — every `spotify*` setting, whichever
-    key names the ingest layer uses for its tokens."""
+    """Forget tokens, profile, OAuth state and auto-sync marker."""
+    from . import spotify
+
+    spotify.disconnect()
     with tx() as conn:
         conn.execute("DELETE FROM settings WHERE key LIKE 'spotify%'")
