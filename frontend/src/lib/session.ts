@@ -10,7 +10,15 @@ export interface PlaySession {
   image_url: string | null;
   color: string | null;
   questions: Question[];
+  /** Position in `questions` during the main pass. */
   index: number;
+  /** "main": first pass. "intro": the "one more go" interstitial. "repeat": re-asking `missed`. */
+  phase?: "main" | "intro" | "repeat";
+  /** Question ids scored below 1 on the first pass, in order. Re-asked once at the end. */
+  missed?: number[];
+  repeat_index?: number;
+  /** question_id -> score on the re-ask (practice only; the server keeps the first answer). */
+  repeat_scores?: Record<number, number>;
 }
 
 const key = (id: number) => `academy:attempt:${id}`;
@@ -32,7 +40,7 @@ export function loadSession(id: number): PlaySession | null {
   }
 }
 
-export function updateIndex(id: number, index: number) {
+export function updateSession(id: number, patch: Partial<PlaySession>) {
   const s = loadSession(id);
-  if (s) saveSession({ ...s, index });
+  if (s) saveSession({ ...s, ...patch });
 }

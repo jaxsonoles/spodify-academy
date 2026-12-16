@@ -35,6 +35,15 @@ export function fmtRelative(d: string | null | undefined): string {
   return fmtDate(d);
 }
 
+/** "Next review in 3 days"; a time already past reads "now". */
+export const fmtDue = (d: string | null | undefined) => (!d ? "" : new Date(d).getTime() <= Date.now() + 60e3 ? "now" : fmtRelative(d));
+
+/** 7 -> "7", 7.5 -> "7.5" (half credit from partly-right short answers). */
+export const fmtNum = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+/** Self-grade score from a key-points checklist; mirrors the backend rule: all → 1, at least half → 0.5, else 0. */
+export const scoreFromHits = (hit: number, total: number): 0 | 0.5 | 1 => (total > 0 && hit >= total ? 1 : total > 0 && hit * 2 >= total ? 0.5 : 0);
+
 export const pct = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `${Math.round(n)}%`);
 
 export function plural(n: number, one: string, many = one + "s") {
@@ -44,8 +53,8 @@ export function plural(n: number, one: string, many = one + "s") {
 export const TIER_LABEL = { core: "Big idea", detail: "Detail", deep: "Deep dive" } as const;
 export const CONFIDENCE_LABEL = { 1: "Guessing", 2: "Fairly sure", 3: "Certain" } as const;
 
-/** Same scale as the backend (grades.py): A+ ≥ 97 … D- ≥ 60, else F. Used only for display of past attempts. */
+/** Same scale as the backend (grades.py `_LETTERS`): A+ ≥ 97 … C- ≥ 70, D ≥ 60, else F. Used only for display of past attempts. */
 export function letterGrade(p: number): string {
-  const t: [number, string][] = [[97, "A+"], [93, "A"], [90, "A-"], [87, "B+"], [83, "B"], [80, "B-"], [77, "C+"], [73, "C"], [70, "C-"], [67, "D+"], [63, "D"], [60, "D-"]];
+  const t: [number, string][] = [[97, "A+"], [93, "A"], [90, "A-"], [87, "B+"], [83, "B"], [80, "B-"], [77, "C+"], [73, "C"], [70, "C-"], [60, "D"]];
   return t.find(([m]) => p >= m)?.[1] ?? "F";
 }

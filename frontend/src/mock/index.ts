@@ -31,7 +31,7 @@ import {
 } from "./data";
 
 interface MQuiz { id: number; episode_id: number | null; kind: "episode" | "review" | "retake"; status: string; created_at: string; question_ids: number[] }
-interface MAnswer { question_id: number; response: string | number; score: number | null; confidence: Confidence }
+interface MAnswer { question_id: number; response: string | number; score: number | null; confidence: Confidence; repeats?: (string | number)[] }
 interface MAttempt { id: number; quiz_id: number; started_at: string; finished_at: string | null; question_ids: number[]; answers: MAnswer[]; score_pct?: number; total?: number; correct?: number }
 interface MJob extends Job { startedMs: number; durationMs: number; failAt?: number }
 
@@ -48,6 +48,7 @@ const state = {
   attempts: [] as MAttempt[],
   jobs: [] as MJob[],
   due: new Map<number, number>(), // question_id -> due ms
+  suspended: new Set<number>(), // question ids: "don't ask me this again"
   ids: { quiz: 1, attempt: 1, job: 1, subject: 10, episode: 100 },
   doneToday: 6,
 };
@@ -68,7 +69,8 @@ const seedAttempt = (epId: number, pct: number, d: number) => {
   });
 };
 seedAttempt(6, 58, 13); seedAttempt(1, 74, 8); seedAttempt(2, 72, 7); seedAttempt(4, 91, 5);
-seedAttempt(8, 80, 3); seedAttempt(6, 64, 2); seedAttempt(1, 87, 1);
+// Episode 8 has a quiz but no attempt yet: study guide locked, recall-first offered.
+seedAttempt(6, 64, 2); seedAttempt(1, 87, 1);
 questions.forEach((q, i) => state.due.set(q.id, Date.now() + (i % 2 === 0 ? -36e5 * (i + 1) : 864e5 * ((i % 5) + 1))));
 state.jobs.push({
   id: state.ids.job++, kind: "quiz", status: "running", stage: "reading", progress: 0, message: "", episode_id: 7, quiz_id: null,
@@ -82,7 +84,7 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const notFound = (what: string) => new ApiError(404, `${what} not found`);
 
 export function letter(p: number): string {
-  const t: [number, string][] = [[97, "A+"], [93, "A"], [90, "A-"], [87, "B+"], [83, "B"], [80, "B-"], [77, "C+"], [73, "C"], [70, "C-"], [67, "D+"], [63, "D"], [60, "D-"]];
+  const t: [number, string][] = [[97, "A+"], [93, "A"], [90, "A-"], [87, "B+"], [83, "B"], [80, "B-"], [77, "C+"], [73, "C"], [70, "C-"], [60, "D"]];
   return t.find(([m]) => p >= m)?.[1] ?? "F";
 }
 
@@ -98,7 +100,7 @@ function tickJob(j: MJob): MJob {
   const p = Math.min(1, (Date.now() - j.startedMs) / j.durationMs);
   const ep = episodes.find((e) => e.id === j.episode_id);
   if (j.kind === "sync") {
-    Object.assign(j, { status: p < 1 ? "running" : "done", stage: "spotify", progress: Math.round(p * 100), message: p < 0.5 ? "Asking Spotify for your recent episodes…" : "Matching 3 new episodes" });
+    Object.assign(j, { status: p < 1 ? "running" : "done", stage: p < 0.5 ? "fetching" : "saving", progress: Math.round(p * 100), message: p < 0.5 ? "Asking Spotify for your recent episodes…" : "Matching 3 new episodes" });
   } else if (p < 0.03) {
     Object.assign(j, { status: "queued", stage: "queued", progress: 1, message: "Waiting for a free worker" });
   } else if (p < 0.22) {
@@ -151,7 +153,7 @@ function makeQuestions(ep: MEpisode, n: number): MQuestion[] {
     const tier = tiers[i % tiers.length];
     const q: MQuestion =
       i % 4 === 3
-        ? { id: nextQuestionId(), episode_id: ep.id, type: "short", tier, concept: `Idea ${i + 1}`, prompt: `Explain, in your own words, point ${i + 1} the host made in "${ep.title}".`, choices: null, answer_index: null, answer_text: "The host argues that the mechanism matters more than the headline, and gives a concrete example to show it.", key_points: ["Names the mechanism", "Gives the example"], explanation: "This was the central thread of the segment.", quote: "Here's the part most people get wrong.", timestamp_s: 300 * (i + 1) }
+        ? { id: nextQuestionId(), episode_id: ep.id, type: "short", tier, concept: `Idea ${i + 1}`, prompt: `Explain, in your own words, point ${i + 1} the host made in "${ep.title}".`, choices: null, answer_index: null, answer_text: "The host argues that the mechanism matters more than the headline, and gives a concrete example to show it.", key_points: i % 8 === 7 ? [] /* exercises the three-button self-grade fallback */ : ["Names the mechanism", "Gives the example"], explanation: "This was the central thread of the segment.", quote: "Here's the part most people get wrong.", timestamp_s: 300 * (i + 1) }
         : { id: nextQuestionId(), episode_id: ep.id, type: "mcq", tier, concept: `Claim ${i + 1}`, prompt: `Which statement best matches claim #${i + 1} in "${ep.title}"?`, choices: ["The effect is mostly hype", "It depends on a specific mechanism", "Nobody has studied it", "It only applies to athletes"], answer_index: 1, answer_text: "It depends on a specific mechanism", key_points: [], explanation: "The guest repeatedly ties the effect back to its mechanism.", quote: "The research here is more interesting than the headlines suggest.", timestamp_s: 240 * (i + 1) };
     questions.push(q);
     out.push(q);
@@ -189,7 +191,7 @@ function subjectOut(s: (typeof subjects)[number]): Subject {
   const lasts = eps.map((e) => summary(e).last_score).filter((x): x is number => x !== null);
   const avg = lasts.length ? Math.round(lasts.reduce((a, b) => a + b, 0) / lasts.length) : null;
   const qs = questions.filter((q) => eps.some((e) => e.id === q.episode_id));
-  const due = qs.filter((q) => (state.due.get(q.id) ?? Infinity) <= Date.now()).length;
+  const due = qs.filter(isDue).length;
   const last = eps.flatMap((e) => attemptsOfEpisode(e.id)).map((a) => a.finished_at!).sort().pop() ?? null;
   return {
     id: s.id, name: s.name, color: s.color, episode_count: eps.length, quiz_count: eps.filter((e) => quizOfEpisode(e.id).length).length,
@@ -197,7 +199,19 @@ function subjectOut(s: (typeof subjects)[number]): Subject {
   };
 }
 
-const dueQuestions = () => questions.filter((q) => (state.due.get(q.id) ?? Infinity) <= Date.now());
+// `?nodue=1` (sticky for the tab, `?nodue=0` clears) pretends nothing is due, to see the "All caught up" states.
+const noDue = () => {
+  try {
+    const q = new URLSearchParams(window.location.search).get("nodue");
+    if (q === "1") sessionStorage.setItem("academy:mock:nodue", "1");
+    if (q === "0") sessionStorage.removeItem("academy:mock:nodue");
+    return sessionStorage.getItem("academy:mock:nodue") === "1";
+  } catch {
+    return false;
+  }
+};
+const isDue = (q: MQuestion) => !noDue() && !state.suspended.has(q.id) && (state.due.get(q.id) ?? Infinity) <= Date.now();
+const dueQuestions = () => questions.filter(isDue);
 
 function toQuestion(q: MQuestion): Question {
   const ep = episodes.find((e) => e.id === q.episode_id)!;
@@ -313,7 +327,7 @@ on("GET", /^\/api\/episodes\/(\d+)$/, (m) => {
     transcript: qz.length ? { source: ep.source === "youtube" ? "youtube" : "rss", word_count: Math.round(ep.duration_s * 2.6) } : null,
     quizzes: qz.map((z) => ({ id: z.id, kind: z.kind, status: z.status, question_count: z.question_ids.length, created_at: z.created_at })),
     attempts: attemptsOfEpisode(ep.id).reverse().map((a) => { const r = result(a); return { id: a.id, quiz_id: a.quiz_id, score_pct: r.score_pct, correct: r.correct, total: r.total, finished_at: a.finished_at! }; }),
-    card_stats: { total: qs.length, due: qs.filter((q) => (state.due.get(q.id) ?? Infinity) <= Date.now()).length, retention: qs.length ? 84 : null },
+    card_stats: { total: qs.length, due: qs.filter(isDue).length, retention: qs.length ? 84 : null },
   };
   return d;
 });
@@ -417,19 +431,45 @@ on("POST", /^\/api\/attempts\/(\d+)\/answer$/, (m, b) => {
   const a = state.attempts.find((x) => x.id === Number(m[1]));
   const q = questions.find((x) => x.id === b.question_id);
   if (!a || !q) throw notFound("Attempt");
+  if (!a.question_ids.includes(q.id)) throw new ApiError(400, "That question isn't part of this attempt.");
   const score = q.type === "mcq" ? (Number(b.response) === q.answer_index ? 1 : 0) : null;
-  a.answers = a.answers.filter((x) => x.question_id !== q.id).concat({ question_id: q.id, response: b.response, score, confidence: b.confidence });
+  const feedback = (sc: number | null): AnswerResult => ({ question_id: q.id, correct: sc === null ? null : sc === 1, score: sc, answer_index: q.answer_index, answer_text: q.answer_text, key_points: q.key_points, explanation: q.explanation, quote: q.quote, timestamp_s: q.timestamp_s });
+  const first = a.answers.find((x) => x.question_id === q.id);
+  if (first) {
+    // End-of-session re-ask: practice only. The first answer keeps the score and the card.
+    first.repeats = [...(first.repeats ?? []), b.response];
+    return { ...feedback(score), repeat: true };
+  }
+  a.answers.push({ question_id: q.id, response: b.response, score, confidence: b.confidence });
   state.doneToday++;
-  state.due.set(q.id, Date.now() + 864e5 * (score === 1 ? 3 : 0.5));
-  const r: AnswerResult = { question_id: q.id, correct: score === null ? null : score === 1, score, answer_index: q.answer_index, answer_text: q.answer_text, key_points: q.key_points, explanation: q.explanation, quote: q.quote, timestamp_s: q.timestamp_s };
-  return r;
+  if (score !== null) state.due.set(q.id, Date.now() + 864e5 * (score === 1 ? 3 : 0.5));
+  return feedback(score);
 });
 
 on("POST", /^\/api\/attempts\/(\d+)\/self-grade$/, (m, b) => {
   const a = state.attempts.find((x) => x.id === Number(m[1]));
   const ans = a?.answers.find((x) => x.question_id === b.question_id);
   if (!ans) throw new ApiError(400, "Answer the question first");
-  ans.score = b.score;
+  const q = questions.find((x) => x.id === b.question_id)!;
+  let score: number;
+  if (Array.isArray(b.key_points_hit)) {
+    // Same rule as the backend: all key points → 1, at least half → 0.5, else 0.
+    const n = q.key_points.length;
+    const hit = new Set((b.key_points_hit as number[]).filter((i) => i >= 0 && i < n)).size;
+    score = n && hit >= n ? 1 : n && hit * 2 >= n ? 0.5 : 0;
+  } else if ([0, 0.5, 1].includes(b.score)) score = b.score;
+  else throw new ApiError(422, "Send score or key_points_hit.");
+  if (ans.repeats?.length) return { ok: true, score, repeat: true }; // re-ask: for the record only
+  if (ans.score === null) state.due.set(q.id, Date.now() + 864e5 * (score === 1 ? 3 : 0.5));
+  ans.score = score;
+  return { ok: true, score };
+});
+
+on("POST", /^\/api\/cards\/(\d+)\/suspend$/, (m, b) => {
+  const id = Number(m[1]);
+  if (!questions.some((q) => q.id === id)) throw notFound("Card");
+  if (b?.suspended === false) state.suspended.delete(id);
+  else state.suspended.add(id);
   return { ok: true };
 });
 
@@ -454,7 +494,7 @@ on("GET", /^\/api\/review\/summary$/, () => {
   return {
     due_count: due.length,
     due_by_subject: subjects.map((s) => ({ subject: subjectOut(s), due: due.filter((q) => episodes.find((e) => e.id === q.episode_id)?.subject_id === s.id).length })).filter((x) => x.due > 0),
-    next_due_at: new Date(Date.now() + 3 * 36e5).toISOString(),
+    next_due_at: new Date(Date.now() + (due.length ? -2 : 3) * 36e5).toISOString(),
     new_cards: 6,
   };
 });
@@ -462,7 +502,7 @@ on("GET", /^\/api\/review\/summary$/, () => {
 on("POST", /^\/api\/review\/session$/, (_m, b) => {
   let pool = dueQuestions();
   if (b?.subject_id) pool = pool.filter((q) => episodes.find((e) => e.id === q.episode_id)?.subject_id === b.subject_id);
-  if (!pool.length) pool = questions.filter((q) => state.quizzes.some((z) => z.question_ids.includes(q.id))).slice(0, 8);
+  if (!pool.length) throw new ApiError(404, "Nothing is due for review right now.");
   // interleave by episode
   const byEp = new Map<number, MQuestion[]>();
   pool.forEach((q) => byEp.set(q.episode_id, [...(byEp.get(q.episode_id) ?? []), q]));

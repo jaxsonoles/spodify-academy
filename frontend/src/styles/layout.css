@@ -22,6 +22,14 @@
 
 .sidebar { display: none; }
 
+/* iOS standalone (black-translucent status bar): a scrim so scrolled content never sits under the clock. */
+.statusbar-scrim {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 45;
+  height: var(--safe-top); pointer-events: none;
+  background: rgba(18, 18, 18, 0.92);
+}
+@media (min-width: 960px) { .statusbar-scrim { display: none; } }
+
 /* ---------- Desktop: Spotify-style black frame with rounded panels ---------- */
 @media (min-width: 960px) {
   body { overflow: hidden; background: var(--bg-base); }

@@ -13,6 +13,7 @@ import type {
   QuizDetail,
   ReviewSession,
   ReviewSummary,
+  SelfGradeResult,
   Settings,
   SettingsUpdate,
   Stats,
@@ -126,8 +127,9 @@ export const api = {
     post<AttemptStart>(`/api/quizzes/${quizId}/attempts`, only_missed_from ? { only_missed_from } : {}),
   answer: (attemptId: number, b: { question_id: number; response: string | number; confidence: Confidence; time_ms: number }) =>
     post<AnswerResult>(`/api/attempts/${attemptId}/answer`, b),
-  selfGrade: (attemptId: number, b: { question_id: number; score: 0 | 0.5 | 1 }) =>
-    post<{ ok: true }>(`/api/attempts/${attemptId}/self-grade`, b),
+  selfGrade: (attemptId: number, b: { question_id: number; score?: 0 | 0.5 | 1; key_points_hit?: number[] }) =>
+    post<SelfGradeResult>(`/api/attempts/${attemptId}/self-grade`, b),
+  suspendCard: (questionId: number, suspended: boolean) => post<{ ok: true }>(`/api/cards/${questionId}/suspend`, { suspended }),
   finish: (attemptId: number) => post<AttemptResult>(`/api/attempts/${attemptId}/finish`),
   attempt: (attemptId: number) => get<AttemptResult>(`/api/attempts/${attemptId}`),
 

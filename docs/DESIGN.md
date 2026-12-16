@@ -73,6 +73,10 @@ on iOS.
   stage + message, an equalizer animation and a progress line. Tapping it opens
   the episode. It hides itself on that episode's own page, which shows the full
   progress card instead.
+- **iOS standalone**: the status bar is `black-translucent`, so everything pads by
+  `env(safe-area-inset-top)` and a fixed scrim of that height keeps scrolled
+  content out from under the clock (Shell, and a sticky one on Results). Page
+  bottoms pad for the tab bar plus, while a job runs, the now-generating bar.
 - No horizontal scroll at 375px. Tap targets are at least 44px (chips are 32px
   visually with an enlarged hit area).
 
@@ -103,11 +107,11 @@ subject color), toned so white text stays readable, fading to `#121212`.
 |---|---|---|
 | `/` | Home: greeting, filter chips (All / To quiz / Quizzed / Subjects), Spotify connect banner, Daily review card (due count, green play, streak, daily-goal ring), Continue learning grid, Recently played shelf with one-tap Make quiz, Your subjects tiles. Handles `?spotify=connected|error` | `GET /home`, `GET /spotify/login`, `POST /spotify/sync`, `POST /episodes/{id}/quiz` |
 | `/search` | Add a podcast, three modes: YouTube link (validate, paste, import), Search podcasts (show → episode → import), From Spotify (unquizzed list + Sync). Subject tiles below | `POST /import/youtube`, `GET /search/podcasts`, `GET /search/episodes`, `POST /import/rss`, `GET /episodes?filter=unquizzed`, `POST /spotify/sync` |
-| `/episodes/:id` | Episode: gradient hero, subject chip (change or create subject), green button (Generate / Start / Retake), recall-first, more menu (fresh question set, open in Spotify/YouTube, remove). Generation card with stages, live message, progress, rotating learning tips. Attempts, study guide tabs (Summary, Key ideas, Glossary, Takeaways), description, searchable transcript | `GET/PATCH/DELETE /episodes/{id}`, `POST /episodes/{id}/quiz`, `GET /jobs/{id}` (every 2s), `GET /episodes/{id}/transcript`, `POST /quizzes/{id}/attempts` |
-| (overlay) | Recall first: 2-minute timer and free-recall box, then a key-ideas checklist, then start quiz. Client-side only | — |
-| `/play/:attemptId` | Quiz player, full screen like Now Playing: progress bar, n / N, tier label, origin episode (reviews), MCQ choices or short answer, confidence segmented control (default Fairly sure), Check. Feedback sheet: verdict, answer, your answer vs model answer + key points, explanation, quote with timestamp, self-grade (Missed it / Partly / Got it). Keys: 1–4 choose, Enter check/continue, 1–3 self-grade, Esc exit (with confirm) | `POST /attempts/{id}/answer`, `/self-grade`, `/finish` |
-| `/results/:attemptId` | Results: ring + count-up, letter grade, streak, next review, subject grade, by-tier bars, overconfident note, missed questions, Retake missed, Done | `GET /attempts/{id}`, `POST /quizzes/{id}/attempts {only_missed_from}` |
-| `/review` | Daily review: due count, start (interleaved), due by subject with per-subject review, how review works | `GET /review/summary`, `POST /review/session` |
+| `/episodes/:id` | Episode: gradient hero, subject chip (change or create subject), green button (Generate / Start / Retake), more menu (fresh question set, recall first, open in Spotify/YouTube, remove). Generation card with stages, live message, progress, rotating learning tips. Attempts, study guide tabs (Summary, Key ideas, Glossary, Takeaways), description, searchable transcript. The study guide is **locked until the first finished attempt** ("Quiz yourself first — testing before re-reading makes it stick", with a "Show anyway" link remembered per episode) | `GET/PATCH/DELETE /episodes/{id}`, `POST /episodes/{id}/quiz`, `GET /jobs/{id}` (every 2s), `GET /episodes/{id}/transcript`, `POST /quizzes/{id}/attempts` |
+| (overlay) | Recall first: 2-minute timer and free-recall box, then a key-ideas checklist, then start quiz. Offered once, automatically, when you start the **first** attempt on an episode ("Skip, start the quiz"); afterwards it's in the more menu. Client-side only | — |
+| `/play/:attemptId` | Quiz player, full screen like Now Playing: progress bar, n / N, tier label, origin episode (reviews), MCQ choices or short answer, confidence segmented control (default Fairly sure), Check. In **review** sessions MCQ choices stay hidden behind "Try to recall the answer first" until "Show choices" (Space). Feedback sheet: verdict, answer, explanation, quote with timestamp, ⋯ menu with "Don't ask me this again" (toast with Undo). Short answers: your answer vs model answer, then a **key-points checklist** ("Which of these did you get?") and Done; the server derives Got it / Partly / Missed from the ticks (three buttons only when a question has no key points). After the last question, misses (score < 1) are **re-asked once** behind a "One more go at the ones you missed" interstitial (amber progress, "Second go" pill); re-asks are practice and don't change the score. Keys: 1–4 choose, Enter check/continue, 1–n tick key points, Enter done, Space show choices, Esc exit (with confirm) | `POST /attempts/{id}/answer`, `/self-grade`, `/finish`, `POST /cards/{id}/suspend` |
+| `/results/:attemptId` | Results: ring + count-up, letter grade, streak, next review, subject grade, by-tier bars, overconfident note, "Second go: n of m misses fixed", missed questions (each tagged with how the re-ask went), Retake missed, Done | `GET /attempts/{id}`, `POST /quizzes/{id}/attempts {only_missed_from}` |
+| `/review` | Daily review: due count, start (most-forgotten first, interleaved), due by subject with per-subject review, how review works. Nothing due → "All caught up" with the next due time (the session endpoint answers 404 then; starting anyway shows a friendly toast, never an error) | `GET /review/summary`, `POST /review/session` |
 | `/library` | Your Library: Subjects / Episodes chips, filter, search, sort | `GET /subjects`, `GET /episodes` |
 | `/subjects/:id` | Subject: gradient hero, grade / average / retention / due, score-history sparkline, numbered episode list, review this subject, rename/recolor, merge | `GET/PATCH /subjects/{id}`, `POST /subjects/{id}/merge`, `POST /review/session {subject_id}` |
 | `/profile` | Stats: streaks, accuracy, 12-week heatmap, calibration ("When you're Certain you're right 92% of the time"), by level, score history | `GET /stats` |
@@ -138,7 +142,10 @@ and shows a "Quiz ready" toast with an Open action.
 swaps `fetch` for an in-memory fake of the whole API in `src/mock/`: four
 subjects, ten episodes from made-up shows with generated cover art, a 10-question
 quiz with mixed MCQ/short answers, review sessions, simulated job progress, and
-stats. The mock is loaded by dynamic import, so it is a separate chunk. To remove
+stats. It also mirrors re-asks (`repeat: true`), key-point self-grading, card
+suspend, and the 404 when nothing is due. Episode 8 has a quiz but no attempt
+(locked guide, recall offered). Add `?nodue=1` (sticky for the tab, `?nodue=0`
+clears) to see the "All caught up" states. The mock is loaded by dynamic import, so it is a separate chunk. To remove
 it, delete `src/mock/` and the `isMock()` branch in `src/api/client.ts`.
 
 ## Commands

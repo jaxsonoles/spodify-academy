@@ -7,7 +7,7 @@ import type { Tier } from "../api/types";
 import { CountUp, Empty, Grade, Ring, Skel } from "../components/ui";
 import { useStartQuiz } from "../hooks/play";
 import { gradeColor, headerTone, scoreColor } from "../lib/color";
-import { TIER_LABEL, fmtRelative, fmtTimestamp, plural } from "../lib/format";
+import { TIER_LABEL, fmtDue, fmtNum, fmtTimestamp, plural } from "../lib/format";
 import { loadSession } from "../lib/session";
 
 function Confetti() {
@@ -58,6 +58,9 @@ export default function Results() {
   const color = headerTone(r?.subject?.color ?? session?.color ?? "#1db954");
   const done = () => (session?.episode_id ? navigate(`/episodes/${session.episode_id}`) : navigate("/"));
   const tiers: Tier[] = ["core", "detail", "deep"];
+  const second = session?.repeat_scores ?? {};
+  const secondIds = Object.keys(second);
+  const fixed = secondIds.filter((id) => second[Number(id)] >= 1).length;
 
   return (
     <div className="results" style={{ "--pl": color } as CSSProperties}>
@@ -65,7 +68,7 @@ export default function Results() {
       <header className="pl-top">
         <button className="icon-btn" onClick={done} aria-label="Close results"><X size={26} /></button>
         <div className="pl-title">
-          <div className="pl-kicker">{session?.kind === "review" ? "Daily review" : "Quiz results"}</div>
+          <div className="pl-kicker">{session?.kind === "review" ? "Daily review" : session?.kind === "retake" ? "Retake results" : "Quiz results"}</div>
           <div className="pl-name ellipsis">{session?.title ?? r?.subject?.name ?? ""}</div>
         </div>
         <div style={{ width: 44 }} />
@@ -82,7 +85,7 @@ export default function Results() {
             <section className="res-hero">
               <Ring value={r.score_pct} size={208} stroke={14} color={scoreColor(r.score_pct)}>
                 <div className="res-score"><CountUp to={Math.round(r.score_pct)} suffix="%" /></div>
-                <div className="muted" style={{ marginTop: 6, fontWeight: 500 }}>{r.correct} of {r.total} correct</div>
+                <div className="muted" style={{ marginTop: 6, fontWeight: 500 }}>{fmtNum(r.correct)} of {r.total} correct</div>
               </Ring>
               <div className="res-grade" style={{ animationDelay: "1.1s" }}>
                 <Grade grade={r.grade} size="xl" />
@@ -90,7 +93,7 @@ export default function Results() {
               <h1 className="res-verdict">{VERDICT(r.score_pct)}</h1>
               <div className="res-chips">
                 <span className="pill-badge"><Flame size={12} color="var(--amber)" /> {r.streak_days}-day streak</span>
-                {r.next_review_at && <span className="pill-badge"><CalendarClock size={12} /> Next review {fmtRelative(r.next_review_at)}</span>}
+                {r.next_review_at && <span className="pill-badge"><CalendarClock size={12} /> Next review {fmtDue(r.next_review_at)}</span>}
                 {r.subject?.grade && (
                   <Link to={`/subjects/${r.subject.id}`} className="pill-badge" style={{ color: gradeColor(r.subject.grade) }}>
                     {r.subject.name}: {r.subject.grade}
@@ -119,7 +122,17 @@ export default function Results() {
                 <AlertTriangle size={20} color="var(--amber)" style={{ flexShrink: 0 }} />
                 <div>
                   <div style={{ fontWeight: 700 }}>{plural(r.overconfident, "confident miss", "confident misses")}</div>
-                  <div className="muted small">You were Certain and got {r.overconfident === 1 ? "it" : "them"} wrong. That's actually great for learning: these go to the front of your review queue.</div>
+                  <div className="muted small">You were Certain and got {r.overconfident === 1 ? "it" : "them"} wrong. That's actually good for learning: surprising corrections are the ones that stick. They'll come back soon in review.</div>
+                </div>
+              </section>
+            )}
+
+            {secondIds.length > 0 && (
+              <section className="panel res-panel second-go">
+                <RotateCcw size={20} color="var(--green)" style={{ flexShrink: 0 }} />
+                <div>
+                  <div style={{ fontWeight: 700 }}>Second go: {fixed} of {plural(secondIds.length, "miss", "misses")} fixed</div>
+                  <div className="muted small">Re-asks don't change your score. They make the right answer easier to find next time.</div>
                 </div>
               </section>
             )}
@@ -129,6 +142,9 @@ export default function Results() {
                 <h2>Review what you missed</h2>
                 {r.missed.map((m) => (
                   <div className="missed" key={m.question_id}>
+                    {second[m.question_id] !== undefined && SECOND_GO[String(second[m.question_id])] && (
+                      <span className={`second-tag ${SECOND_GO[String(second[m.question_id])][1]}`}>{SECOND_GO[String(second[m.question_id])][0]}</span>
+                    )}
                     <div className="m-q">{m.prompt}</div>
                     <div className="m-a"><b>Answer:</b> {m.answer_text}</div>
                     <div className="muted small">{m.explanation}{m.timestamp_s !== null && <span className="ts-chip" style={{ marginLeft: 8 }}>at {fmtTimestamp(m.timestamp_s)}</span>}</div>
@@ -163,4 +179,8 @@ export default function Results() {
   );
 }
 
-const fmtNum = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const SECOND_GO: Record<string, [string, string]> = {
+  "1": ["Got it on the second go", "green"],
+  "0.5": ["Partly on the second go", "amber"],
+  "0": ["Missed again", "red"],
+};

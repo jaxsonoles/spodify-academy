@@ -128,7 +128,8 @@ function TabBar({ due }: { due: number }) {
 
 /* ---------- Now generating (mini player) ---------- */
 const STAGE_LABEL: Record<string, string> = {
-  queued: "Queued", transcript: "Getting transcript", reading: "Reading", writing: "Writing questions", saving: "Saving", spotify: "Syncing Spotify",
+  // Backend stages (pipeline.py): quiz → queued, transcript, reading, writing, saving, done; sync → queued, fetching, saving, done.
+  queued: "Queued", transcript: "Getting transcript", reading: "Reading", writing: "Writing questions", saving: "Saving", fetching: "Syncing Spotify", done: "Done",
 };
 
 function NowBar({ jobs }: { jobs: Job[] }) {
@@ -205,6 +206,7 @@ export function Shell({ children }: { children?: ReactNode }) {
   return (
     <ChromeCtx.Provider value={setChrome}>
       <div className={`app ${visibleJobs.length ? "has-job" : ""}`}>
+        <div className="statusbar-scrim" aria-hidden />
         <Sidebar due={due} />
         <main className="main" ref={mainRef} onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 180)}>
           <Topbar chrome={chrome} scrolled={scrolled} />

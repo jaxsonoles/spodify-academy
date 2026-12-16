@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen, Brain, Check, ChevronDown, ExternalLink, FileText, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Tag, Trash2, X,
+  BookOpen, Brain, Check, ChevronDown, ExternalLink, FileText, Lock, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Sparkles, Tag, Trash2, X,
 } from "lucide-react";
 import { api } from "../api/client";
 import type { EpisodeDetail, Guide, Job } from "../api/types";
@@ -12,7 +12,7 @@ import { useDominantColor } from "../hooks/useDominantColor";
 import { useMakeQuiz } from "../hooks/jobs";
 import { useStartQuiz } from "../hooks/play";
 import { scoreColor } from "../lib/color";
-import { fmtDate, fmtDuration, fmtRelative, fmtTimestamp, letterGrade, plural } from "../lib/format";
+import { fmtDate, fmtDuration, fmtRelative, fmtTimestamp, letterGrade, pct, plural } from "../lib/format";
 import { toast } from "../lib/toast";
 
 /* ---------- Generation progress ---------- */
@@ -48,14 +48,14 @@ function JobProgress({ jobId, onDone }: { jobId: number; onDone: (j: Job) => voi
       onDone(job);
     }
   }, [job, onDone]);
-  const idx = job ? Math.max(0, STAGES.findIndex((s) => s.id === job.stage)) : 0;
+  const idx = !job ? 0 : job.stage === "done" || job.status === "done" ? STAGES.length : Math.max(0, STAGES.findIndex((s) => s.id === job.stage));
   const elapsed = job ? Math.max(0, (Date.now() - new Date(job.created_at).getTime()) / 1000) : 0;
   return (
     <section className="gen-card" aria-live="polite">
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
         <div>
           <div className="gen-kicker"><span className="eq-inline"><span /><span /><span /></span> Now generating</div>
-          <div className="gen-title">{job?.status === "queued" ? "Waiting in line…" : STAGES[idx]?.label ?? "Working"}</div>
+          <div className="gen-title">{job?.status === "queued" ? "Waiting in line…" : STAGES[idx]?.label ?? "Quiz ready"}</div>
           <div className="gen-msg">{job?.message || "Starting up"}</div>
         </div>
         <div className="gen-pct">{job?.progress ?? 0}%</div>
@@ -137,6 +137,30 @@ function StudyGuide({ guide, topics }: { guide: Guide; topics: string[] }) {
             {guide.takeaways.map((t, i) => <li key={i}><Check size={18} color="var(--green)" /> <span>{t}</span></li>)}
           </ul>
         )}
+      </div>
+    </section>
+  );
+}
+
+/* Testing before re-reading: the guide stays locked until the first finished attempt (or "Show anyway"). */
+const guideKey = (id: number) => `academy:guide-open:${id}`;
+const recallKey = (id: number) => `academy:recall-offered:${id}`;
+const flag = {
+  get: (k: string) => { try { return localStorage.getItem(k) === "1"; } catch { return false; } },
+  set: (k: string) => { try { localStorage.setItem(k, "1"); } catch { /* private mode */ } },
+};
+
+function GuideLocked({ onShow }: { onShow: () => void }) {
+  return (
+    <section className="section">
+      <div className="section-head"><h2>Study guide</h2></div>
+      <div className="guide-locked">
+        <div className="gl-icon"><Lock size={22} /></div>
+        <div style={{ minWidth: 0 }}>
+          <div className="gl-title">Quiz yourself first</div>
+          <p className="muted small">Testing before re-reading makes it stick. The summary, key ideas, glossary and takeaways unlock after your first quiz.</p>
+          <button className="gl-show" onClick={onShow}>Show anyway</button>
+        </div>
       </div>
     </section>
   );
@@ -232,7 +256,7 @@ function SubjectSheet({ ep, open, onClose }: { ep: EpisodeDetail; open: boolean;
 }
 
 /* ---------- Recall first ---------- */
-function RecallFirst({ ep, onClose, onStart }: { ep: EpisodeDetail; onClose: () => void; onStart: () => void }) {
+function RecallFirst({ ep, onClose, onStart, offered }: { ep: EpisodeDetail; onClose: () => void; onStart: () => void; offered?: boolean }) {
   const [step, setStep] = useState<"write" | "check">("write");
   const [text, setText] = useState("");
   const [left, setLeft] = useState(120);
@@ -257,6 +281,7 @@ function RecallFirst({ ep, onClose, onStart }: { ep: EpisodeDetail; onClose: () 
       <div className="recall-body">
         {step === "write" ? (
           <>
+            {offered && <div className="recall-kicker">Before your first quiz · optional</div>}
             <h2>Write everything you remember</h2>
             <p className="muted">From <b style={{ color: "var(--text)" }}>{ep.title}</b>. No peeking, messy is fine. Pulling it out of memory first makes the quiz stick better.</p>
             <textarea className="textarea" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="The main argument was… there was a study about… the guest said…" style={{ minHeight: "38dvh", marginTop: 16 }} />
@@ -283,7 +308,10 @@ function RecallFirst({ ep, onClose, onStart }: { ep: EpisodeDetail; onClose: () 
       </div>
       <div className="recall-foot">
         {step === "write" ? (
-          <button className="btn btn-primary btn-block" onClick={() => setStep("check")}>{left === 0 ? "Time's up · check it" : "I'm done · check it"}</button>
+          <>
+            <button className="btn btn-primary btn-block" onClick={() => setStep("check")}>{left === 0 ? "Time's up · check it" : "I'm done · check it"}</button>
+            {offered && <button className="btn btn-ghost btn-block recall-skip" onClick={onStart}>Skip, start the quiz</button>}
+          </>
         ) : (
           <button className="btn btn-primary btn-block" onClick={onStart}>Start the quiz</button>
         )}
@@ -304,7 +332,8 @@ export default function Episode() {
   const start = useStartQuiz();
   const [menu, setMenu] = useState(false);
   const [subjOpen, setSubjOpen] = useState(false);
-  const [recall, setRecall] = useState(false);
+  const [recall, setRecall] = useState<false | "offered" | "manual">(false);
+  const [, rerender] = useState(0);
   const [confirmDel, setConfirmDel] = useState(false);
   const del = useMutation({
     mutationFn: () => api.deleteEpisode(id),
@@ -321,9 +350,19 @@ export default function Episode() {
   const quiz = [...ep.quizzes].filter((q) => q.status === "ready").sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const generating = ep.quiz_status === "generating" || !!ep.active_job_id;
   const startQuiz = () => quiz && start.mutate({ quizId: quiz.id, episode: ep });
+  // Recall first is offered once, before the first attempt; after that it's in the ⋯ menu.
+  const offerRecall = !!quiz && !ep.attempts.length && !!ep.guide?.key_ideas.length && !flag.get(recallKey(ep.id));
+  const showGuide = ep.attempts.length > 0 || flag.get(guideKey(ep.id));
   const label = generating ? "Generating quiz…" : !quiz ? (ep.quiz_status === "failed" ? "Try again" : "Generate quiz") : ep.attempts.length ? "Retake" : "Start quiz";
-  const sublabel = generating ? "This takes a few minutes" : !quiz ? "Claude reads the transcript and writes questions" : `${plural(quiz.question_count, "question")}${ep.card_stats.due ? ` · ${ep.card_stats.due} due` : ""}`;
-  const onPrimary = () => (quiz ? startQuiz() : make.mutate({ episodeId: ep.id }));
+  const sublabel = generating ? "This takes a few minutes" : !quiz ? "Claude reads the transcript and writes questions" : offerRecall ? `${plural(quiz.question_count, "question")} · recall first` : `${plural(quiz.question_count, "question")}${ep.card_stats.due ? ` · ${ep.card_stats.due} due` : ""}`;
+  const onPrimary = () => {
+    if (!quiz) return make.mutate({ episodeId: ep.id });
+    if (offerRecall) {
+      flag.set(recallKey(ep.id));
+      return setRecall("offered");
+    }
+    startQuiz();
+  };
   const sourceName = ep.source === "youtube" ? "YouTube" : ep.source === "spotify" ? "Spotify" : "the web";
 
   return (
@@ -356,9 +395,6 @@ export default function Episode() {
         </div>
         <div className="action-bar">
           <div className="ab-left">
-            {ep.guide && quiz && (
-              <button className="icon-btn" onClick={() => setRecall(true)} aria-label="Recall first" title="Recall first (2 min)"><Brain size={24} /></button>
-            )}
             {ep.url && (
               <a className="icon-btn" href={ep.url} target="_blank" rel="noreferrer" aria-label={`Open in ${sourceName}`} title={`Open in ${sourceName}`}><ExternalLink size={22} /></a>
             )}
@@ -402,7 +438,7 @@ export default function Episode() {
           <section className="section">
             <div className="section-head">
               <h2>Your attempts</h2>
-              <span className="muted small">Best {ep.best_score}% · retention {ep.card_stats.retention ?? "–"}%</span>
+              <span className="muted small">Best {pct(ep.best_score)} · retention {pct(ep.card_stats.retention)}</span>
             </div>
             <div className="list">
               {ep.attempts.slice(0, 6).map((a) => (
@@ -420,7 +456,11 @@ export default function Episode() {
         )}
 
         {ep.guide ? (
-          <StudyGuide guide={ep.guide} topics={ep.topics} />
+          showGuide ? (
+            <StudyGuide guide={ep.guide} topics={ep.topics} />
+          ) : (
+            <GuideLocked onShow={() => { flag.set(guideKey(ep.id)); rerender((n) => n + 1); }} />
+          )
         ) : (
           !generating && (
             <section className="section">
@@ -452,7 +492,7 @@ export default function Episode() {
           </button>
         )}
         {ep.guide && quiz && (
-          <button className="menu-item" onClick={() => { setMenu(false); setRecall(true); }}><Brain size={20} /> Recall first (2 min)</button>
+          <button className="menu-item" onClick={() => { setMenu(false); setRecall("manual"); }}><Brain size={20} /> Recall first (2 min)</button>
         )}
         <button className="menu-item" onClick={() => { setMenu(false); setSubjOpen(true); }}><Tag size={20} /> Change subject</button>
         {ep.url && <a className="menu-item" href={ep.url} target="_blank" rel="noreferrer"><ExternalLink size={20} /> Open in {sourceName}</a>}
@@ -468,7 +508,7 @@ export default function Episode() {
         onClose={() => setConfirmDel(false)}
         onConfirm={() => { setConfirmDel(false); del.mutate(); }}
       />
-      {recall && <RecallFirst ep={ep} onClose={() => setRecall(false)} onStart={() => { setRecall(false); startQuiz(); }} />}
+      {recall && <RecallFirst ep={ep} offered={recall === "offered"} onClose={() => setRecall(false)} onStart={() => { setRecall(false); startQuiz(); }} />}
     </div>
   );
 }

@@ -80,10 +80,10 @@ export default function Subject() {
             </div>
             <div className="ab-right">
               <div className="ab-label">
-                <div className="ab-l1">{s.due_count ? `Review ${s.due_count} due` : "Practice this subject"}</div>
-                <div className="ab-l2">Mixed questions from all its episodes</div>
+                <div className="ab-l1">{s.due_count ? `Review ${s.due_count} due` : "All caught up"}</div>
+                <div className="ab-l2">{s.due_count ? "Mixed questions from all its episodes" : "Nothing in this subject is due right now"}</div>
               </div>
-              <PlayButton size="lg" label={`Review ${s.name}`} busy={review.isPending} icon={<Repeat2 size={26} strokeWidth={2.5} />} onClick={() => review.mutate({ subject_id: s.id, subject_color: s.color, title: s.name })} />
+              <PlayButton size="lg" label={`Review ${s.name}`} busy={review.isPending} disabled={!s.due_count} icon={<Repeat2 size={26} strokeWidth={2.5} />} onClick={() => review.mutate({ subject_id: s.id, subject_color: s.color, title: s.name })} />
             </div>
           </div>
         )}

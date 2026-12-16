@@ -200,6 +200,16 @@ export interface AnswerResult {
   explanation: string;
   quote: string | null;
   timestamp_s: number | null;
+  /** True when this question was already answered in the attempt (an end-of-session re-ask): practice only, the score is unchanged. */
+  repeat?: boolean;
+}
+
+export interface SelfGradeResult {
+  ok: true;
+  /** The score the server stored (derived from key_points_hit when sent). */
+  score: number;
+  /** Graded a re-ask: kept for the record, the first answer's score stands. */
+  repeat?: boolean;
 }
 
 export interface AttemptResult {

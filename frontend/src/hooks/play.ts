@@ -1,8 +1,9 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { EpisodeSummary } from "../api/types";
 import { saveSession } from "../lib/session";
+import { toast } from "../lib/toast";
 
 /** Start (or retake) an episode quiz and open the player. */
 export function useStartQuiz() {
@@ -22,9 +23,11 @@ export function useStartQuiz() {
   });
 }
 
-/** Build a daily review session (optionally for one subject) and open the player. */
+/** Build a daily review session (optionally for one subject) and open the player.
+ *  The server answers 404 when nothing is due; that's good news, not an error. */
 export function useStartReview() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: async (v: { subject_id?: number; subject_color?: string; title?: string } = {}) => {
       const r = await api.reviewSession(v.subject_id ? { subject_id: v.subject_id } : {});
@@ -36,5 +39,13 @@ export function useStartReview() {
       return r.attempt_id;
     },
     onSuccess: (id) => navigate(`/play/${id}`),
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 404) {
+        toast("You're all caught up. Nothing is due right now.");
+        qc.invalidateQueries({ queryKey: ["review"] });
+        qc.invalidateQueries({ queryKey: ["home"] });
+        qc.invalidateQueries({ queryKey: ["subject"] });
+      } else toast.error(err.message);
+    },
   });
 }

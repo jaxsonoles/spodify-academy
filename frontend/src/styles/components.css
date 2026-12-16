@@ -388,6 +388,8 @@
 }
 .menu-item:hover { background: var(--bg-tinted); }
 .menu-item.danger { color: var(--red); }
+.menu-item:disabled { opacity: 0.5; }
+.menu-text { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; min-width: 0; }
 @media (min-width: 700px) {
   .overlay { align-items: center; }
   .sheet { width: min(480px, 92vw); border-radius: 12px; padding: 24px; animation: pop 0.25s var(--ease-out); box-shadow: var(--shadow-pop); }
