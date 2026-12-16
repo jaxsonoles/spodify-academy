@@ -109,8 +109,8 @@ function StudyGuide({ guide, topics }: { guide: Guide; topics: string[] }) {
           <>
             <p className="guide-summary">{guide.summary}</p>
             {topics.length > 0 && (
-              <div className="row" style={{ flexWrap: "wrap", marginTop: 16 }}>
-                {topics.map((t) => <span key={t} className="pill-badge">#{t}</span>)}
+              <div className="topics">
+                {topics.map((t) => <span key={t} className="topic">{t.charAt(0).toUpperCase() + t.slice(1)}</span>)}
               </div>
             )}
           </>

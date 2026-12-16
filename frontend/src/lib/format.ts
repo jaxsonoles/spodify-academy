@@ -30,7 +30,8 @@ export function fmtRelative(d: string | null | undefined): string {
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   if (abs < 60e3) return diff >= 0 ? "in a moment" : "just now";
   if (abs < 36e5) return rtf.format(Math.round(diff / 60e3), "minute");
-  if (abs < 864e5) return rtf.format(Math.round(diff / 36e5), "hour");
+  // Past ~a day, "tomorrow" / "yesterday" reads better than "in 24 hours".
+  if (abs < 22 * 36e5) return rtf.format(Math.round(diff / 36e5), "hour");
   if (abs < 7 * 864e5) return rtf.format(Math.round(diff / 864e5), "day");
   return fmtDate(d);
 }

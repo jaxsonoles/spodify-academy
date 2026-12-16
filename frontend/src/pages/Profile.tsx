@@ -7,12 +7,13 @@ import type { Tier } from "../api/types";
 import { MobileBack, useChrome } from "../components/Shell";
 import { Avatar, Heatmap, ListSkeleton, Skel, Sparkline } from "../components/ui";
 import { scoreColor } from "../lib/color";
-import { CONFIDENCE_LABEL, TIER_LABEL, fmtDate, pct } from "../lib/format";
+import { CONFIDENCE_LABEL, TIER_LABEL, fmtDate, pct, plural } from "../lib/format";
 
 export default function Profile() {
   const { data: st, isLoading } = useQuery({ queryKey: ["stats"], queryFn: api.stats });
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: api.settings, staleTime: 60_000 });
-  const name = settings?.spotify_user?.display_name ?? "You";
+  const userName = settings?.spotify_user?.display_name;
+  const name = userName ?? "You";
   useChrome(name, "#8a5a12");
   const certain = st?.calibration.find((c) => c.confidence === 3);
   const tiers: Tier[] = ["core", "detail", "deep"];
@@ -24,7 +25,7 @@ export default function Profile() {
       <div className="hero profile-hero" style={{ "--hero": "#8a5a12" } as CSSProperties}>
         <Link to="/settings" className="icon-btn hero-settings" aria-label="Settings"><Settings size={24} /></Link>
         <div className="hero-inner">
-          <Avatar name={name} image={settings?.spotify_user?.image_url} size="xl" />
+          <Avatar name={userName} image={settings?.spotify_user?.image_url} size="xl" />
           <div className="hero-text">
             <div className="hero-kicker">Profile</div>
             <h1 className="hero-title">{name}</h1>
@@ -55,7 +56,7 @@ export default function Profile() {
               <div className="panel">
                 <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
                   <div className="panel-title" style={{ margin: 0 }}>Activity</div>
-                  <span className="muted small">{activeDays} active days in 12 weeks</span>
+                  <span className="muted small">{plural(activeDays, "active day")} in 12 weeks</span>
                 </div>
                 <Heatmap days={st.activity} />
                 <div className="hm-legend"><span>Less</span>{[0, 1, 2, 3, 4].map((l) => <span key={l} className={`hm-cell l${l}`} />)}<span>More</span></div>

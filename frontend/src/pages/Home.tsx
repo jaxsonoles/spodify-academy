@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Flame, Link2, Music2, Settings2 } from "lucide-react";
+import { Check, Flame, Link2, Music2, Settings2 } from "lucide-react";
 import { api } from "../api/client";
 import type { Home as HomeData } from "../api/types";
 import { AddTile, EpisodeCard, QuickItem, SubjectTile } from "../components/cards";
@@ -19,7 +19,8 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "subjects", label: "Subjects" },
 ];
 
-export function SpotifyBanner() {
+/** `configured` false: the server has no Spotify app keys yet, so Connect would bounce. Point at Settings instead. */
+export function SpotifyBanner({ configured = true }: { configured?: boolean }) {
   return (
     <div className="banner">
       <div className="e-icon" style={{ width: 44, height: 44, borderRadius: "50%", background: "var(--green)", color: "#000", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -27,9 +28,17 @@ export function SpotifyBanner() {
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="b-title">Connect your Spotify</div>
-        <div className="b-sub">We'll pull in the podcasts you've listened to so you can quiz yourself in one tap.</div>
+        <div className="b-sub">
+          {configured
+            ? "We'll pull in the podcasts you've listened to so you can quiz yourself in one tap."
+            : "Add your Spotify app keys to the server, then quiz yourself on anything you've listened to."}
+        </div>
       </div>
-      <button className="btn btn-white" onClick={() => api.spotifyLogin()}>Connect</button>
+      {configured ? (
+        <button className="btn btn-white" onClick={() => api.spotifyLogin()}>Connect</button>
+      ) : (
+        <Link to="/settings" className="btn btn-white">Set up</Link>
+      )}
     </div>
   );
 }
@@ -37,6 +46,7 @@ export function SpotifyBanner() {
 function DailyReviewCard({ data }: { data: HomeData }) {
   const start = useStartReview();
   const goalPct = Math.min(100, (data.done_today / Math.max(1, data.daily_goal)) * 100);
+  const goalMet = data.done_today >= data.daily_goal;
   const mins = Math.max(1, Math.round(data.due_count * 0.4));
   return (
     <section className="review-card" aria-label="Daily review">
@@ -58,11 +68,12 @@ function DailyReviewCard({ data }: { data: HomeData }) {
         </div>
         <div className="rc-stat">
           <Ring value={goalPct} size={40} stroke={5}>
-            <span style={{ fontSize: 10, fontWeight: 800 }}>{Math.round(goalPct)}%</span>
+            {goalMet ? <Check size={18} strokeWidth={3.5} color="var(--green)" /> : <span style={{ fontSize: 10, fontWeight: 800 }}>{Math.round(goalPct)}%</span>}
           </Ring>
           <div>
-            <div className="v">{data.done_today} / {data.daily_goal}</div>
-            <div className="l">Daily goal</div>
+            {/* Past the goal, "116 / 20" reads like an error: show the count and that the goal is done. */}
+            <div className="v">{goalMet ? `${data.done_today} today` : `${data.done_today} / ${data.daily_goal}`}</div>
+            <div className="l">{goalMet ? `Goal of ${data.daily_goal} hit` : "Daily goal"}</div>
           </div>
         </div>
       </div>
@@ -133,7 +144,7 @@ export default function Home() {
 
       {data && (
         <>
-          {!data.spotify_connected && <div style={{ marginTop: 16 }}><SpotifyBanner /></div>}
+          {!data.spotify_connected && settings.data && <div style={{ marginTop: 16 }}><SpotifyBanner configured={settings.data.spotify_configured} /></div>}
 
           {filter !== "subjects" && <DailyReviewCard data={data} />}
 
@@ -143,7 +154,7 @@ export default function Home() {
               title="Your first quiz is one link away"
               actions={
                 <>
-                  {!data.spotify_connected && <button className="btn btn-primary" onClick={() => api.spotifyLogin()}>Connect Spotify</button>}
+                  {!data.spotify_connected && settings.data?.spotify_configured !== false && <button className="btn btn-primary" onClick={() => api.spotifyLogin()}>Connect Spotify</button>}
                   <Link to="/search" className="btn btn-outline">Paste a YouTube link</Link>
                 </>
               }

@@ -24,7 +24,7 @@ export default function Review() {
             <div className="hero-kicker">Spaced review</div>
             <h1 className="hero-title">Daily review</h1>
             <div className="hero-meta">
-              {isLoading ? <Skel className="text" w={160} /> : due > 0 ? <span>{plural(due, "card")} due · about {mins} min</span> : <span>All caught up</span>}
+              {isLoading ? <Skel className="text" w={160} /> : due > 0 ? <span>{plural(due, "card")} due · about {mins} min</span> : <span>Nothing due right now</span>}
             </div>
           </div>
         </div>

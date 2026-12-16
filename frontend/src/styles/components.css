@@ -45,7 +45,7 @@
   flex-shrink: 0;
 }
 .play-btn:active:not(:disabled) { transform: scale(0.94); }
-.play-btn:disabled { opacity: 0.6; }
+.play-btn:disabled { opacity: 0.4; box-shadow: none; }
 .play-btn.lg { width: 64px; height: 64px; }
 .play-btn.sm { width: 44px; height: 44px; }
 .play-btn svg.fill { fill: currentColor; }
@@ -68,8 +68,8 @@
   transition: background 0.15s, transform 0.12s;
 }
 @media (hover: hover) { .chip:hover { background: var(--bg-tinted-hover); } }
-.chips.bleed { margin: 0 calc(-1 * var(--pad)); padding-left: var(--pad); padding-right: var(--pad); scroll-padding: 0 var(--pad); }
-@media (min-width: 960px) { .chips.bleed { margin: 0; padding: 2px 0; } }
+.chips.bleed { margin-left: calc(-1 * var(--pad)); margin-right: calc(-1 * var(--pad)); padding-left: var(--pad); padding-right: var(--pad); scroll-padding: 0 var(--pad); }
+@media (min-width: 960px) { .chips.bleed { margin-left: 0; margin-right: 0; padding: 2px 0; } }
 .chip:active { transform: scale(0.96); }
 .chip.active { background: var(--green); color: #000; }
 .chip .swatch { width: 10px; height: 10px; border-radius: 2px; }
@@ -303,6 +303,8 @@
 .search-box .input:focus { border-color: #fff; background: #fff; box-shadow: 0 0 0 2px var(--text); }
 .search-box > svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: #121212; pointer-events: none; }
 .search-box .trail { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
+.search-box input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.search-box .search-clear { color: #121212; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field label, .field .label { font-size: 13px; font-weight: 700; }
 .field .hint { font-size: 12px; color: var(--text-subdued); }
@@ -429,6 +431,7 @@
   transition: transform 0.12s;
 }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-icon { width: 58%; height: 58%; }
 .avatar:active { transform: scale(0.94); }
 .avatar.xl { width: 128px; height: 128px; font-size: 56px; box-shadow: var(--shadow-card); }
 @media (min-width: 960px) { .avatar.xl { width: 192px; height: 192px; font-size: 80px; } }
@@ -438,7 +441,7 @@
 
 /* ---------- Ring ---------- */
 .ring { position: relative; display: inline-flex; align-items: center; justify-content: center; }
-.ring svg { transform: rotate(-90deg); }
+.ring > svg { transform: rotate(-90deg); }
 .ring .ring-track { stroke: rgba(255, 255, 255, 0.12); }
 .ring .ring-fill { transition: stroke-dashoffset 1s var(--ease-out); }
 .ring .ring-label { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1; }

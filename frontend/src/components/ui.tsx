@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Mic, Play } from "lucide-react";
+import { Mic, Play, UserRound } from "lucide-react";
 import { gradeColor } from "../lib/color";
 
 export function Art({ src, alt = "", className = "art", size }: { src: string | null | undefined; alt?: string; className?: string; size?: number }) {
@@ -143,6 +143,17 @@ export function Sparkline({ points, height = 64, color = "var(--green)" }: { poi
   const line = pts.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const area = `${line} L${x(pts.length - 1)},${H} L${x(0)},${H} Z`;
   const last = pts[pts.length - 1];
+  if (points.length === 1)
+    // One score isn't a trend: a dotted guide at that level, the dot, and a nudge.
+    return (
+      <div className="spark" style={{ position: "relative", height: H }} role="img" aria-label={`One score so far: ${Math.round(last)}%`}>
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" aria-hidden>
+          <line x1={4} x2={W - 4} y1={y(last)} y2={y(last)} stroke={color} strokeOpacity={0.45} strokeWidth={2} strokeDasharray="2 6" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <span aria-hidden style={{ position: "absolute", right: 0, top: y(last), width: 10, height: 10, marginTop: -5, borderRadius: "50%", background: color, boxShadow: "0 0 0 3px rgba(0,0,0,.35)" }} />
+        <span className="muted small" style={{ position: "absolute", left: 0, bottom: 0 }}>One score so far. Retake it later to see a trend.</span>
+      </div>
+    );
   return (
     <div className="spark" style={{ position: "relative", height: H }}>
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" role="img" aria-label={`Score history, latest ${points[points.length - 1]}%`}>
@@ -242,7 +253,12 @@ export function Segmented<T extends string | number>({ options, value, onChange,
 }
 
 export function Avatar({ name, image, size }: { name?: string | null; image?: string | null; size?: "xl" }) {
-  return <span className={`avatar ${size ?? ""}`}>{image ? <img src={image} alt="" /> : (name?.[0] ?? "A").toUpperCase()}</span>;
+  const initial = name?.trim()[0];
+  return (
+    <span className={`avatar ${size ?? ""}`}>
+      {image ? <img src={image} alt="" /> : initial ? initial.toUpperCase() : <UserRound className="avatar-icon" strokeWidth={2.4} />}
+    </span>
+  );
 }
 
 /** 12-week activity heatmap, columns are weeks (oldest left), rows Sun–Sat. */

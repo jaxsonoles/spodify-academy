@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/icons.mjs",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "screenshots:live": "node scripts/screenshots-live.mjs"
   },
   "dependencies": {
     "@fontsource/figtree": "^5.3.1",

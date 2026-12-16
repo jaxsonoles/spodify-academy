@@ -46,9 +46,16 @@ export function withAlpha(hex: string, a: number): string {
 }
 
 const cache = new Map<string, Promise<string | null>>();
+// Hosts that never send CORS headers: sampling them only logs a console error, so skip straight to the fallback.
+const NO_CORS = /(^|\.)(ytimg\.com|ggpht\.com)$/i;
 
 /** Average the saturated pixels of an image (downscaled). Null when CORS or decoding fails. */
 export function dominantColor(url: string): Promise<string | null> {
+  try {
+    if (NO_CORS.test(new URL(url, location.href).hostname)) return Promise.resolve(null);
+  } catch {
+    return Promise.resolve(null);
+  }
   if (!cache.has(url)) {
     cache.set(
       url,

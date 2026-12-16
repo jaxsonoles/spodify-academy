@@ -52,11 +52,16 @@ export default function Results() {
   const session = loadSession(attemptId);
   const { data: r, error } = useQuery({ queryKey: ["attempt", attemptId], queryFn: () => api.attempt(attemptId) });
   const retake = useStartQuiz();
+  // Opened from history (no player session): the quiz tells us which episode this was.
+  const quiz = useQuery({ queryKey: ["quiz", r?.quiz_id], queryFn: () => api.quiz(r!.quiz_id), enabled: !!r && !session, staleTime: Infinity });
+  const ep = quiz.data?.episode ?? null;
+  const episodeId = session?.episode_id ?? ep?.id ?? null;
+  const title = session?.title ?? ep?.title ?? r?.subject?.name ?? "";
 
   if (error) return <div className="player"><Empty icon={<X size={32} />} title="Results not found" actions={<Link to="/" className="btn btn-primary">Home</Link>}>{(error as Error).message}</Empty></div>;
 
   const color = headerTone(r?.subject?.color ?? session?.color ?? "#1db954");
-  const done = () => (session?.episode_id ? navigate(`/episodes/${session.episode_id}`) : navigate("/"));
+  const done = () => (episodeId ? navigate(`/episodes/${episodeId}`) : navigate("/"));
   const tiers: Tier[] = ["core", "detail", "deep"];
   const second = session?.repeat_scores ?? {};
   const secondIds = Object.keys(second);
@@ -69,7 +74,7 @@ export default function Results() {
         <button className="icon-btn" onClick={done} aria-label="Close results"><X size={26} /></button>
         <div className="pl-title">
           <div className="pl-kicker">{session?.kind === "review" ? "Daily review" : session?.kind === "retake" ? "Retake results" : "Quiz results"}</div>
-          <div className="pl-name ellipsis">{session?.title ?? r?.subject?.name ?? ""}</div>
+          <div className="pl-name ellipsis">{title}</div>
         </div>
         <div style={{ width: 44 }} />
       </header>
@@ -164,8 +169,10 @@ export default function Results() {
               disabled={retake.isPending}
               onClick={() =>
                 retake.mutate({
-                  quizId: r.quiz_id, onlyMissedFrom: r.attempt_id, title: session?.title ?? "Retake",
-                  episode: session?.episode_id ? { id: session.episode_id, title: session.title, image_url: session.image_url, subject: r.subject } : null,
+                  quizId: r.quiz_id, onlyMissedFrom: r.attempt_id, title: title || "Retake",
+                  episode: session?.episode_id
+                    ? { id: session.episode_id, title: session.title, image_url: session.image_url, subject: r.subject }
+                    : ep ? { id: ep.id, title: ep.title, image_url: ep.image_url, subject: r.subject } : null,
                 })
               }
             >

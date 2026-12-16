@@ -81,7 +81,7 @@ export default function Subject() {
             <div className="ab-right">
               <div className="ab-label">
                 <div className="ab-l1">{s.due_count ? `Review ${s.due_count} due` : "All caught up"}</div>
-                <div className="ab-l2">{s.due_count ? "Mixed questions from all its episodes" : "Nothing in this subject is due right now"}</div>
+                <div className="ab-l2">{s.due_count ? "Mixed questions from all its episodes" : "Nothing due right now"}</div>
               </div>
               <PlayButton size="lg" label={`Review ${s.name}`} busy={review.isPending} disabled={!s.due_count} icon={<Repeat2 size={26} strokeWidth={2.5} />} onClick={() => review.mutate({ subject_id: s.id, subject_color: s.color, title: s.name })} />
             </div>
@@ -110,7 +110,11 @@ export default function Subject() {
               <div className="panel">
                 <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
                   <div className="panel-title" style={{ margin: 0 }}>Score history</div>
-                  {history.length > 0 && <span className="muted small">{fmtDate(history[0].date)} – {fmtDate(history[history.length - 1].date)}</span>}
+                  {history.length > 0 && (
+                    <span className="muted small">
+                      {fmtDate(history[0].date) === fmtDate(history[history.length - 1].date) ? fmtDate(history[0].date) : `${fmtDate(history[0].date)} – ${fmtDate(history[history.length - 1].date)}`}
+                    </span>
+                  )}
                 </div>
                 <Sparkline points={history.map((h) => h.score_pct)} height={80} color={s.color === "#1e3264" ? "var(--blue)" : "var(--green)"} />
               </div>
