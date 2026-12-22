@@ -186,7 +186,7 @@ interface Job {
     by_tier: Record<Tier, { correct: number; total: number }>;
     missed: { question_id: number; prompt: string; answer_text: string; explanation: string; timestamp_s: number | null; repeat_score: number | null }[];
     repeat_fixed: number;             // count of misses answered correctly on the end-of-session re-ask
-    overconfident: number;            // high-confidence misses (prioritised in review)
+    overconfident: number;            // high-confidence misses (confidence 3, score 0)
     next_review_at: string | null;    // earliest future due time among this attempt's questions
     subject: Subject | null;          // updated grade
     episode: { id: number; title: string; image_url: string | null; show_name: string | null } | null;
