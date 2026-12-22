@@ -40,7 +40,7 @@ const state = {
   settings: {
     ai_provider: "claude_cli", model: "opus", anthropic_api_key_set: false, daily_goal: 20, reminder_enabled: true,
     reminder_time: "19:30", timezone: "America/Chicago", questions_per_quiz: null, spotify_configured: true,
-    spotify_connected: true, spotify_user: { display_name: "Jaxson", image_url: null },
+    spotify_connected: true, spotify_user: { display_name: "Alex", image_url: null },
     push_public_key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
     whisper_available: true,
   } as Settings,

@@ -18,7 +18,7 @@ def search_podcasts(q: str) -> list[dict]:
         return []
     try:
         results = search(q.strip())
-    except Exception as e:  # noqa: BLE001 (network errors all surface the same way
+    except Exception as e:  # noqa: BLE001 (network errors all surface the same way)
         raise HTTPException(502, f"Podcast search failed: {e}") from e
     return [{k: r.get(k) for k in ("itunes_id", "title", "publisher", "image_url", "feed_url")} for r in results]
 

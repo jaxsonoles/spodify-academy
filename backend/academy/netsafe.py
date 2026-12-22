@@ -155,7 +155,10 @@ def safe_stream(
     """Stream an HTTP GET while validating the initial URL, every redirect hop, and the
     address each connection actually reached."""
     current = validate_url(url, https_only=https_only)
-    with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers, transport=transport) as client:
+    # trust_env=False: through an HTTP(S)_PROXY the peer would be the proxy, which the check rejects.
+    with httpx.Client(
+        timeout=timeout, follow_redirects=False, headers=headers, transport=transport, trust_env=False
+    ) as client:
         for hop in range(max_redirects + 1):
             req_params = params if hop == 0 else None
             with client.stream(
@@ -213,6 +216,7 @@ def safe_requests_session(*, https_only: bool = False, max_redirects: int = MAX_
             return super().send(request, **kwargs)
 
     session = _SafeSession()
+    session.trust_env = False  # same reason as safe_stream: never route through a proxy
     session.max_redirects = max_redirects
     adapter = _PeerCheckingAdapter()
     session.mount("http://", adapter)

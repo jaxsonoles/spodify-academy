@@ -1,6 +1,6 @@
 """Local speech-to-text fallback with faster-whisper (CTranslate2, CPU int8).
 
-Measured on birdserv (8 cores, no GPU): `base.en` transcribes ~14x realtime,
+Measured on an 8-core box with no GPU: `base.en` transcribes ~14x realtime,
 so a 2-hour episode takes ~8–9 minutes; `small.en` is ~3x realtime (~40 min).
 The model (~145 MB for base.en) downloads on first use into data/models/.
 

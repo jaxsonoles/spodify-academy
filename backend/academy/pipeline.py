@@ -58,7 +58,7 @@ def make_quiz(ctx: JobContext, episode_id: int, *, requested: int | None = None,
         segments = heard_segments(segments, heard_until)
         if heard_until < MIN_HEARD_S or not segments:
             raise UserError(f"You've only heard {heard_until // 60} min of this episode so far. "
-                            "listen a bit further, then make the quiz.")
+                            "Listen a bit further, then make the quiz.")
         words = sum(len(s["text"].split()) for s in segments)
         duration = heard_until
     n = question_count(duration, words, requested or pref("questions_per_quiz"))
