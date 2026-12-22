@@ -222,7 +222,7 @@ def _verify_by_date(q: EpisodeQuery, scored: list, say: Progress) -> list:
     date is within two days of the episode's release date."""
     maybe = [
         s for s in scored
-        if s[0] >= matching.DATE_VERIFY_MIN_SCORE
+        if matching.title_score(q.title, s[1].get("title") or "", q.show_name) >= matching.DATE_VERIFY_MIN_SCORE
         and not matching.numbers_conflict(q.title, s[1].get("title") or "")
         and matching.channel_matches(q.show_name, s[1].get("channel"))
         and matching.duration_ok(q.duration_s, s[1].get("duration_s"))

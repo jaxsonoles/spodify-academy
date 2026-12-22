@@ -150,3 +150,20 @@ def test_uncapped_scores_and_proximity_tie_breaking():
     it_near = {"title": "The Science of Sleep", "release_date": "2026-12-07", "duration_s": 5390}
     it_far = {"title": "The Science of Sleep", "release_date": "2026-12-09", "duration_s": 5100}
     assert matching.rss_rank_key(sc_exact, "2026-12-07", 5400, it_near) > matching.rss_rank_key(sc_exact, "2026-12-07", 5400, it_far)
+
+
+def test_channel_bonus_never_lifts_a_weak_title_over_the_bar():
+    # Raw title score ~71-75: under the 75 bar, so a matching channel must not rescue it.
+    for a, b in [("The Hidden History of Coffee", "History of Coffee and Tea Trade"),
+                 ("The Science of Sleep and Dreams Explained", "Sleep Science: What Dreams Really Mean")]:
+        ts = matching.title_score(a, b, "Test Show")
+        assert matching.YT_MIN_SCORE - 5 <= ts < matching.YT_MIN_SCORE, ts
+        score, why = matching.score_youtube_candidate(a, "Test Show", 3600, _video(b, 3600, "Test Show"))
+        assert score >= matching.YT_MIN_SCORE  # boosted score still ranks higher...
+        assert why and "title similarity" in why  # ...but the title alone decides acceptance
+    # Same for the no-duration bar (88).
+    a, b = "The Science of Sleep", "Science of Sleep and Rest"
+    ts = matching.title_score(a, b, "Test Show")
+    assert matching.YT_MIN_SCORE_NO_DURATION - 5 <= ts < matching.YT_MIN_SCORE_NO_DURATION, ts
+    _, why = matching.score_youtube_candidate(a, "Test Show", None, _video(b, None, "Test Show"))
+    assert why and "title similarity" in why

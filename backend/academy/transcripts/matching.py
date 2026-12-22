@@ -221,7 +221,8 @@ def score_youtube_candidate(
     """Return (score, reject_reason). reject_reason is None when acceptable."""
     vid_title = video.get("title") or ""
     ts = title_score(title, vid_title, show_name)
-    # Channel name agreeing with the show is a useful tie-breaker, never a substitute.
+    # Channel name agreeing with the show is a useful tie-breaker, never a substitute:
+    # the boosted score only ranks candidates, the threshold below checks the title alone.
     score = ts + (5.0 if channel_matches(show_name, video.get("channel")) else 0.0)
     conflict = numbers_conflict(title, vid_title)
     if conflict:
@@ -233,8 +234,8 @@ def score_youtube_candidate(
     if vid_dur and vid_dur < 300:
         return score, "too short (clip or trailer)"
     need = YT_MIN_SCORE if ok else YT_MIN_SCORE_NO_DURATION
-    if score < need:
-        return score, f"title similarity {score:.0f} < {need}"
+    if ts < need:
+        return score, f"title similarity {ts:.0f} < {need}"
     return score, None
 
 
