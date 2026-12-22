@@ -4,6 +4,12 @@ Every outbound request to a user-supplied or feed-supplied URL (RSS feeds,
 `<podcast:transcript>` links, enclosure audio, web-push endpoints) must validate
 the target URL before connecting and on every redirect hop so it cannot reach
 localhost, LAN, link-local, or Tailscale/CGNAT services.
+
+Validation resolves the host, but the HTTP client resolves it again when it
+connects, so a DNS-rebinding host could answer with a public IP first and a
+private one second. `safe_stream` and `safe_requests_session` therefore also
+check the address the socket actually connected to, before any request bytes
+are sent.
 """
 
 from __future__ import annotations
@@ -101,6 +107,40 @@ def validate_url(url: str, *, https_only: bool = False) -> str:
     return raw
 
 
+def check_peer(addr) -> None:
+    """Raise UnsafeURLError when a connected socket's peer address (getpeername()) is non-public."""
+    if not addr:
+        raise UnsafeURLError("Could not determine the address the connection went to")
+    host = addr[0] if isinstance(addr, tuple) else addr
+    try:
+        ip = ipaddress.ip_address(str(host).split("%", 1)[0])
+    except ValueError as e:
+        raise UnsafeURLError(f"Connected to an unrecognised address {host!r}") from e
+    if _is_blocked_ip(ip):
+        raise UnsafeURLError("Refusing to talk to a non-public address (the host's DNS changed after validation)")
+
+
+def _check_new_connection(event: str, info: dict) -> None:
+    """httpcore `trace` hook: vet a fresh TCP connection before TLS or the request goes out."""
+    if event != "connection.connect_tcp.complete":
+        return
+    stream = info.get("return_value")
+    if stream is None:
+        return
+    try:
+        check_peer(stream.get_extra_info("server_addr"))
+    except UnsafeURLError:
+        stream.close()
+        raise
+
+
+def _check_response_peer(resp: httpx.Response) -> None:
+    """Second line of defence: the response's own connection. Absent for mock transports."""
+    stream = resp.extensions.get("network_stream")
+    if stream is not None:
+        check_peer(stream.get_extra_info("server_addr"))
+
+
 @contextmanager
 def safe_stream(
     url: str,
@@ -112,12 +152,16 @@ def safe_stream(
     https_only: bool = False,
     transport: httpx.BaseTransport | None = None,
 ) -> Iterator[httpx.Response]:
-    """Stream an HTTP GET while validating the initial URL and every redirect hop."""
+    """Stream an HTTP GET while validating the initial URL, every redirect hop, and the
+    address each connection actually reached."""
     current = validate_url(url, https_only=https_only)
     with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers, transport=transport) as client:
         for hop in range(max_redirects + 1):
             req_params = params if hop == 0 else None
-            with client.stream("GET", current, params=req_params) as resp:
+            with client.stream(
+                "GET", current, params=req_params, extensions={"trace": _check_new_connection}
+            ) as resp:
+                _check_response_peer(resp)
                 location = resp.headers.get("location")
                 if resp.status_code in _REDIRECT_STATUSES and location:
                     if hop >= max_redirects:
@@ -129,9 +173,39 @@ def safe_stream(
                 return
 
 
+def _peer_checked(conn_cls):
+    """A urllib3 connection class that vets the connected peer before TLS or the request."""
+
+    class PeerChecked(conn_cls):
+        def _new_conn(self):
+            sock = super()._new_conn()
+            try:
+                check_peer(sock.getpeername())
+            except UnsafeURLError:
+                sock.close()
+                raise
+            return sock
+
+    return PeerChecked
+
+
 def safe_requests_session(*, https_only: bool = False, max_redirects: int = MAX_REDIRECTS):
-    """A `requests.Session` that validates every request and redirect hop."""
+    """A `requests.Session` that validates every request, redirect hop, and connected peer."""
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+    class _HTTPPool(HTTPConnectionPool):
+        ConnectionCls = _peer_checked(HTTPConnection)
+
+    class _HTTPSPool(HTTPSConnectionPool):
+        ConnectionCls = _peer_checked(HTTPSConnection)
+
+    class _PeerCheckingAdapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            super().init_poolmanager(*args, **kwargs)
+            self.poolmanager.pool_classes_by_scheme = {"http": _HTTPPool, "https": _HTTPSPool}
 
     class _SafeSession(requests.Session):
         def send(self, request, **kwargs):
@@ -140,6 +214,9 @@ def safe_requests_session(*, https_only: bool = False, max_redirects: int = MAX_
 
     session = _SafeSession()
     session.max_redirects = max_redirects
+    adapter = _PeerCheckingAdapter()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
     return session
 
 

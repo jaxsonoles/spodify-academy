@@ -176,3 +176,84 @@ def test_parse_retry_after_cases():
     assert netsafe.parse_retry_after(future, default=5, now=now) == 12.0
     past = format_datetime(now - timedelta(seconds=12), usegmt=True)
     assert netsafe.parse_retry_after(past, default=5, now=now) == 0.0
+
+
+@pytest.fixture
+def loopback_server():
+    """A real HTTP server on 127.0.0.1 that counts the requests it receives."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = b"internal secret"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://localhost:{server.server_address[1]}/secret", hits
+    server.shutdown()
+    server.server_close()
+
+
+def _rebind(monkeypatch):
+    """Validation sees a public IP; the client's own lookup then gets 127.0.0.1 (DNS rebinding)."""
+    monkeypatch.setattr(netsafe, "resolve_host", lambda host, port: [PUBLIC_IP])
+
+
+def test_safe_stream_blocks_dns_rebinding_before_sending(monkeypatch, loopback_server):
+    url, hits = loopback_server
+    _rebind(monkeypatch)
+    with pytest.raises(netsafe.UnsafeURLError, match="non-public"):
+        with netsafe.safe_stream(url) as r:
+            r.read()
+    assert hits == []  # the request never reached the server
+
+    # The same path works when the peer is allowed, so the hook doesn't break real fetches.
+    monkeypatch.setattr(netsafe, "_is_blocked_ip", lambda ip: False)
+    with netsafe.safe_stream(url) as r:
+        assert r.read() == b"internal secret"
+    assert hits == ["/secret"]
+
+
+def test_feed_and_audio_fetchers_block_dns_rebinding(monkeypatch, loopback_server, tmp_path):
+    url, hits = loopback_server
+    _rebind(monkeypatch)
+    monkeypatch.setattr(podcasts, "_transport", None)
+    with pytest.raises(netsafe.UnsafeURLError):
+        podcasts._get(url)
+    with pytest.raises(whisper.WhisperUnavailable, match="refused audio URL"):
+        whisper._download_url(url, tmp_path / "a.mp3", lambda _m: None)
+    assert hits == []
+
+
+def test_requests_session_blocks_dns_rebinding(monkeypatch, loopback_server):
+    url, hits = loopback_server
+    _rebind(monkeypatch)
+    with netsafe.safe_requests_session() as session:
+        with pytest.raises(netsafe.UnsafeURLError, match="non-public"):
+            session.get(url, timeout=5)
+    assert hits == []
+
+    monkeypatch.setattr(netsafe, "_is_blocked_ip", lambda ip: False)
+    with netsafe.safe_requests_session() as session:
+        assert session.get(url, timeout=5).content == b"internal secret"
+    assert hits == ["/secret"]
+
+
+def test_check_peer():
+    netsafe.check_peer(("93.184.216.34", 443))
+    netsafe.check_peer(("2606:4700:4700::1111", 443, 0, 0))
+    for addr in [("127.0.0.1", 80), ("::1", 80, 0, 0), ("fe80::1%eth0", 80, 0, 2), ("100.100.1.1", 80), None]:
+        with pytest.raises(netsafe.UnsafeURLError):
+            netsafe.check_peer(addr)
