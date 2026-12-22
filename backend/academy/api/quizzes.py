@@ -69,12 +69,8 @@ def start_attempt(quiz_id: int, body: AttemptRequest | None = None) -> dict:
             prev = get_attempt(conn, body.only_missed_from)
             if prev["quiz_id"] != quiz_id:
                 raise HTTPException(400, "That attempt belongs to a different quiz.")
-            prev_qids, answers, _, _ = score_attempt(conn, prev)
-            existing_qs = set(questions_by_id(conn, prev_qids))
-            qids = [
-                q for q in prev_qids
-                if q in existing_qs and (q not in answers or (answers[q]["score"] or 0) < 1)
-            ]
+            prev_qids, answers, _, _ = score_attempt(conn, prev)  # only questions that still exist
+            qids = [q for q in prev_qids if q not in answers or (answers[q]["score"] or 0) < 1]
             if not qids:
                 raise HTTPException(400, "Nothing to retake — every answer in that attempt was right.")
         if not qids:
@@ -115,11 +111,11 @@ def answer(attempt_id: int, body: AnswerRequest) -> dict:
     first-pass row in place instead."""
     with tx(immediate=True) as conn:
         attempt = get_attempt(conn, attempt_id)
+        q = questions_by_id(conn, [body.question_id]).get(body.question_id)
+        if q is None:  # the player skips it (its episode was deleted mid-session)
+            raise NotFound("That question no longer exists (its episode was deleted).")
         if body.question_id not in loads(attempt["question_ids"], []):
             raise HTTPException(400, "That question isn't part of this attempt.")
-        q = questions_by_id(conn, [body.question_id]).get(body.question_id)
-        if q is None:
-            raise NotFound("That question no longer exists (its episode was deleted).")
         score = _grade(q, body.response)
         existing = conn.execute(
             "SELECT id, score FROM answers WHERE attempt_id = ? AND question_id = ?",
@@ -189,6 +185,8 @@ def self_grade(attempt_id: int, body: SelfGradeRequest) -> dict:
             (attempt_id, body.question_id),
         ).fetchone()
         if row is None:
+            if not conn.execute("SELECT 1 FROM questions WHERE id = ?", (body.question_id,)).fetchone():
+                raise NotFound("That question no longer exists (its episode was deleted).")
             raise HTTPException(400, "Answer the question before grading it.")
         if row["type"] != "short":
             raise HTTPException(400, "Only short answers are self-graded.")

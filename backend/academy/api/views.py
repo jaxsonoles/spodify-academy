@@ -174,8 +174,13 @@ def score_attempt(
     conn: sqlite3.Connection, attempt: sqlite3.Row
 ) -> tuple[list[int], dict[int, sqlite3.Row], float, int]:
     """(question ids, answers by question, correct, total). Unanswered and
-    not-yet-self-graded questions count as 0."""
+    not-yet-self-graded questions count as 0. Questions deleted with their
+    episode since the attempt started are left out of the ids and the total."""
     qids = loads(attempt["question_ids"], [])
+    if qids:
+        found = conn.execute(f"SELECT id FROM questions WHERE id IN ({','.join('?' * len(qids))})", qids)
+        existing = {r[0] for r in found}
+        qids = [q for q in qids if q in existing]
     rows = conn.execute("SELECT * FROM answers WHERE attempt_id = ?", (attempt["id"],))
     answers = {r["question_id"]: r for r in rows}
     correct = sum(answers[q]["score"] or 0 for q in qids if q in answers)

@@ -174,6 +174,9 @@ interface Job {
 - **Re-asks:** the player re-asks each missed question once more at the end of the session (successive relearning).
   `answer` may therefore be called twice for the same question in one attempt; only the **first** answer counts toward
   the score and the FSRS card. Once a question has a recorded score, a subsequent `answer` call carries `repeat: true` (a repeat call while a short answer still has `score: null` updates the pending first-pass row in place with `repeat: false`). A third call overwrites the stored re-ask; a re-ask is accepted even after `finish`, but a first answer (or updating a pending ungraded short answer) is not: `409`.
+- **Deleted questions:** deleting an episode deletes its questions, even ones in an open attempt. `answer` and
+  `self-grade` then return `404` for them (the player skips the question), and an unfinished attempt's `correct`/`total`
+  count only questions that still exist. A finished attempt keeps the totals stored at `finish`.
 - `POST /api/cards/{question_id}/suspend` `{ suspended: boolean }` → `{ ok: true }` — "don't ask me this again" (bad or trivial question). Suspended cards never appear in review and are left out of every due count and retention figure. `{ suspended: false }` undoes it.
 - `POST /api/attempts/{id}/finish` →
   ```ts

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Brain, Check, ChevronDown, Eye, EyeOff, MoreHorizontal, Quote, RotateCcw, X } from "lucide-react";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { AnswerResult, Confidence } from "../api/types";
 import { Art, Confirm, Empty, Modal, Segmented } from "../components/ui";
 import { headerTone } from "../lib/color";
@@ -13,6 +13,7 @@ import { toast } from "../lib/toast";
 type Score = 0 | 0.5 | 1;
 const KEYS = ["1", "2", "3", "4"];
 const SELF_GRADES = [[0, "Missed it", "red"], [0.5, "Partly", "amber"], [1, "Got it", "green"]] as const;
+const isGone = (e: Error) => e instanceof ApiError && e.status === 404;
 
 export default function Player() {
   const attemptId = Number(useParams().attemptId);
@@ -89,6 +90,7 @@ export default function Player() {
         time_ms: Math.round(performance.now() - startedAt.current),
       }),
     onSuccess: (r) => setResult(r),
+    onError: (e) => (isGone(e) ? skipGone.current() : toast.error(e.message)),
     onSettled: () => {
       submitInFlight.current = false;
     },
@@ -102,6 +104,7 @@ export default function Player() {
       return (typeof r?.score === "number" ? r.score : local) as Score;
     },
     onSuccess: (s) => setSelfScore(s),
+    onError: (e) => (isGone(e) ? skipGone.current() : toast.error(e.message)),
     onSettled: () => {
       gradeInFlight.current = false;
     },
@@ -237,6 +240,26 @@ export default function Player() {
     patch({ repeat_scores });
     runOpenResults();
   }, [session, finishing, phase, patch, resetQuestion, canContinue, score, q, missed, isLast, idx, suspended, runFinish, ri, runOpenResults]);
+
+  // The server 404s a question deleted with its episode mid-session: drop it and move on.
+  const skipGone = useRef(() => {});
+  skipGone.current = () => {
+    if (!session || !q) return;
+    toast("That question's episode was deleted, so it was skipped");
+    const m = missed.filter((x) => x !== q.id);
+    if (phase === "main") {
+      if (!isLast) {
+        patch({ questions: session.questions.filter((x) => x.id !== q.id), missed: m });
+        return resetQuestion();
+      }
+      const again = m.filter((x) => !suspended.has(x));
+      patch({ missed: m });
+      return again.length ? runFinish({ enterIntro: { nextIndex: idx + 1, again } }) : runFinish();
+    }
+    patch({ missed: m });
+    if (ri < m.length) return resetQuestion();
+    runOpenResults();
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -1114,3 +1114,35 @@ def test_origin_normalisation():
     assert _origin_of("http://host:8980") == "http://host:8980"
     assert _origin_of("http://[::1]:8980") == "http://[::1]:8980"
     assert _origin_of("null") is None and _origin_of("ftp://x") is None
+
+
+def test_open_attempt_drops_questions_deleted_mid_session(app_env):
+    c = app_env.client
+    now = "2026-01-01T00:00:00Z"
+    with tx() as conn:
+        eps = [conn.execute("INSERT INTO episodes(source, title, created_at, updated_at) VALUES ('youtube', ?, ?, ?)",
+                            (f"Ep {i}", now, now)).lastrowid for i in (1, 2)]
+        qids = []
+        for ep, kind in ((eps[0], "mcq"), (eps[1], "mcq"), (eps[1], "short")):
+            qids.append(conn.execute(
+                "INSERT INTO questions(episode_id, type, tier, prompt, choices, answer_index, answer_text, created_at) "
+                "VALUES (?, ?, 'core', 'Q', '[\"a\",\"b\",\"c\",\"d\"]', 0, 'a', ?)", (ep, kind, now)).lastrowid)
+        rz = conn.execute("INSERT INTO quizzes(kind, created_at) VALUES ('review', ?)", (now,)).lastrowid
+        for pos, qid in enumerate(qids):
+            conn.execute("INSERT INTO quiz_items(quiz_id, question_id, position) VALUES (?, ?, ?)", (rz, qid, pos))
+    q1, q2, q3 = qids
+    aid = c.post(f"/api/quizzes/{rz}/attempts").json()["attempt_id"]
+    c.post(f"/api/attempts/{aid}/answer", json={"question_id": q1, "response": 0, "confidence": 2, "time_ms": 1})
+    c.post(f"/api/attempts/{aid}/answer", json={"question_id": q3, "response": "x", "confidence": 2, "time_ms": 1})
+
+    # Ep 2 is deleted while the session is open: q2 (unanswered) and q3 (awaiting a grade) are gone.
+    assert c.delete(f"/api/episodes/{eps[1]}").status_code == 200
+    live = c.get(f"/api/attempts/{aid}").json()
+    assert (live["correct"], live["total"], live["score_pct"]) == (1, 1, 100.0)
+    # The player gets a 404 for the gone questions (and skips them), never a stuck 400.
+    gone = c.post(f"/api/attempts/{aid}/answer", json={"question_id": q2, "response": 0, "confidence": 2, "time_ms": 1})
+    assert gone.status_code == 404
+    assert c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": q3, "score": 1}).status_code == 404
+    assert c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": q1, "score": 1}).status_code == 400
+    done = c.post(f"/api/attempts/{aid}/finish").json()
+    assert (done["correct"], done["total"], done["score_pct"]) == (1, 1, 100.0)
