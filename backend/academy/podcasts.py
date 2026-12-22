@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import httpx
 from rapidfuzz import fuzz
@@ -25,6 +26,7 @@ USER_AGENT = "SpodifyAcademy/0.1 (personal podcast study app; +https://github.co
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 MAX_FEED_BYTES = 60_000_000  # some feeds (Tim Ferriss) are ~30 MB
 FEED_CACHE_TTL_S = 600
+FEED_CACHE_MAX = 8  # parsed feeds can be tens of MB; keep only the most recently used few
 
 NS = {
     "itunes": "http://www.itunes.com/dtds/podcast-1.0.dtd",
@@ -35,7 +37,7 @@ NS = {
 # Some feeds use the legacy namespace URI for the podcast namespace.
 _PODCAST_NS_ALIASES = ("https://podcastindex.org/namespace/1.0", "https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md")
 
-_feed_cache: dict[str, tuple[float, list[dict], dict]] = {}
+_feed_cache: OrderedDict[str, tuple[float, list[dict], dict]] = OrderedDict()  # LRU, oldest first
 _cache_lock = threading.Lock()
 # Tests swap this for httpx.MockTransport.
 _transport: httpx.BaseTransport | None = None
@@ -243,11 +245,17 @@ def _load_feed(feed_url: str) -> tuple[dict, list[dict]]:
     with _cache_lock:
         hit = _feed_cache.get(feed_url)
         if hit and now - hit[0] < FEED_CACHE_TTL_S:
+            _feed_cache.move_to_end(feed_url)
             return hit[2], hit[1]
     r = _get(feed_url, max_bytes=MAX_FEED_BYTES)
     info, items = parse_feed(r.content)
     with _cache_lock:
         _feed_cache[feed_url] = (now, items, info)
+        _feed_cache.move_to_end(feed_url)
+        for url in [u for u, (at, _, _) in _feed_cache.items() if now - at >= FEED_CACHE_TTL_S]:
+            del _feed_cache[url]
+        while len(_feed_cache) > FEED_CACHE_MAX:
+            _feed_cache.popitem(last=False)
     return info, items
 
 

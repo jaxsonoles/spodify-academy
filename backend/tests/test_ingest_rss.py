@@ -1,5 +1,7 @@
 """RSS feed parsing, episode matching, and the find_transcript lookup order (network mocked)."""
 
+import types
+
 import pytest
 
 import academy.transcripts as tr
@@ -224,3 +226,31 @@ def test_lookup_cache_keeps_same_titled_episodes_apart(iso, monkeypatch):
     b = EpisodeQuery(title="Listener Q&A", show_name="Test Show", duration_s=3600, release_date="2026-02-01")
     assert tr._lookup_key(a) != tr._lookup_key(b)
     assert tr._lookup_key(a) == tr._lookup_key(EpisodeQuery(**a.to_dict()))
+
+
+def test_feed_cache_is_a_small_lru_without_expired_entries(monkeypatch):
+    import collections
+
+    fetched = []
+
+    def fake_get(url, params=None, max_bytes=None):
+        fetched.append(url)
+        return types.SimpleNamespace(content=FEED)
+
+    clock = [1000.0]
+    monkeypatch.setattr(podcasts, "_get", fake_get)
+    monkeypatch.setattr(podcasts, "_feed_cache", collections.OrderedDict())
+    monkeypatch.setattr(podcasts.time, "time", lambda: clock[0])
+
+    for i in range(podcasts.FEED_CACHE_MAX):
+        podcasts.feed_info(f"https://feed/{i}")
+    podcasts.feed_info("https://feed/0")  # a hit refreshes its place in the LRU
+    assert len(fetched) == podcasts.FEED_CACHE_MAX
+    podcasts.feed_info("https://feed/new")
+    assert len(podcasts._feed_cache) == podcasts.FEED_CACHE_MAX
+    assert "https://feed/1" not in podcasts._feed_cache and "https://feed/0" in podcasts._feed_cache
+
+    # Once the TTL passes, the next write drops every expired entry.
+    clock[0] += podcasts.FEED_CACHE_TTL_S + 1
+    podcasts.feed_info("https://feed/later")
+    assert list(podcasts._feed_cache) == ["https://feed/later"]
