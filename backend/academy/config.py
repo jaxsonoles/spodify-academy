@@ -25,9 +25,9 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(_env("ACADEMY_DATA_DIR") or REPO_ROOT / "data"))
     host: str = field(default_factory=lambda: _env("ACADEMY_HOST", "127.0.0.1"))
     port: int = field(default_factory=lambda: int(_env("ACADEMY_PORT", "8980")))
-    # The URL the browser uses (tailscale serve). Used for the Spotify redirect and push links.
+    # The URL the browser uses (e.g. your tailscale serve URL). Used for the Spotify redirect and push links.
     public_url: str = field(
-        default_factory=lambda: _env("ACADEMY_PUBLIC_URL", "https://birdserv.tail746162.ts.net:8446").rstrip("/")
+        default_factory=lambda: _env("ACADEMY_PUBLIC_URL", "http://localhost:8980").rstrip("/")
     )
     spotify_client_id: str = field(default_factory=lambda: _env("SPOTIFY_CLIENT_ID"))
     spotify_client_secret: str = field(default_factory=lambda: _env("SPOTIFY_CLIENT_SECRET"))

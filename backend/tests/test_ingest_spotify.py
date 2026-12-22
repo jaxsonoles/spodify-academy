@@ -22,7 +22,7 @@ def store(monkeypatch):
         types.SimpleNamespace(
             spotify_client_id="cid",
             spotify_client_secret="secret",
-            spotify_redirect_uri="https://birdserv.tail746162.ts.net:8446/api/spotify/callback",
+            spotify_redirect_uri="https://academy.example.ts.net:8446/api/spotify/callback",
             spotify_configured=True,
         ),
     )
@@ -66,7 +66,7 @@ def test_authorize_url(store):
     q = parse_qs(urlparse(url).query)
     assert url.startswith("https://accounts.spotify.com/authorize?")
     assert q["client_id"] == ["cid"] and q["response_type"] == ["code"] and q["state"] == ["st4te"]
-    assert q["redirect_uri"] == ["https://birdserv.tail746162.ts.net:8446/api/spotify/callback"]
+    assert q["redirect_uri"] == ["https://academy.example.ts.net:8446/api/spotify/callback"]
     assert set(q["scope"][0].split()) == {"user-read-playback-position", "user-library-read", "user-read-currently-playing"}
 
 
