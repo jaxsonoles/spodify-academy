@@ -320,6 +320,9 @@ compared with extra study time
 
 - Only the **first** answer to a card in a session updates FSRS. End-of-session
   re-asks are practice only, so they don't inflate stability.
+- "Retake missed" attempts, and any answer to a card already reviewed earlier
+  the same local day, are also practice only. Getting a question right a minute
+  after seeing its answer says nothing about long-term memory.
 
 ### 4.2 Review session (`POST /api/review/session`) [HV-LC]
 

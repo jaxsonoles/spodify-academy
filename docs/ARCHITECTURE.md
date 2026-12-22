@@ -91,6 +91,7 @@ class EpisodeQuery:
     rss_feed_url: str | None = None
     rss_guid: str | None = None
     audio_url: str | None = None
+    spotify_id: str | None = None       # part of the lookup cache key, so same-titled episodes don't collide
 
 class TranscriptNotFound(Exception): ...
 
