@@ -13,7 +13,10 @@ import { toast } from "../lib/toast";
 type Score = 0 | 0.5 | 1;
 const KEYS = ["1", "2", "3", "4"];
 const SELF_GRADES = [[0, "Missed it", "red"], [0.5, "Partly", "amber"], [1, "Got it", "green"]] as const;
-const isGone = (e: Error) => e instanceof ApiError && e.status === 404;
+// A 404 means either the question's episode was deleted (skip it) or the whole attempt is gone
+// (its own episode was deleted, which cascades). The server's messages tell them apart.
+const isQuestionGone = (e: Error) => e instanceof ApiError && e.status === 404 && e.message.includes("no longer exists");
+const isAttemptGone = (e: Error) => e instanceof ApiError && e.status === 404 && e.message.startsWith("Attempt ");
 
 export default function Player() {
   const attemptId = Number(useParams().attemptId);
@@ -90,7 +93,7 @@ export default function Player() {
         time_ms: Math.round(performance.now() - startedAt.current),
       }),
     onSuccess: (r) => setResult(r),
-    onError: (e) => (isGone(e) ? skipGone.current() : toast.error(e.message)),
+    onError: (e) => onMutationError(e),
     onSettled: () => {
       submitInFlight.current = false;
     },
@@ -104,7 +107,7 @@ export default function Player() {
       return (typeof r?.score === "number" ? r.score : local) as Score;
     },
     onSuccess: (s) => setSelfScore(s),
-    onError: (e) => (isGone(e) ? skipGone.current() : toast.error(e.message)),
+    onError: (e) => onMutationError(e),
     onSettled: () => {
       gradeInFlight.current = false;
     },
@@ -142,6 +145,7 @@ export default function Player() {
         navigate(`/results/${attemptId}`, { replace: true });
       }
     },
+    onError: (e) => onMutationError(e),
     onSettled: () => {
       finishInFlight.current = false;
     },
@@ -241,24 +245,38 @@ export default function Player() {
     runOpenResults();
   }, [session, finishing, phase, patch, resetQuestion, canContinue, score, q, missed, isLast, idx, suspended, runFinish, ri, runOpenResults]);
 
-  // The server 404s a question deleted with its episode mid-session: drop it and move on.
+  // The server 404s a question deleted with its episode mid-session. Drop every question from
+  // that episode that hasn't been answered yet (they'd all 404 too) and move on.
   const skipGone = useRef(() => {});
   skipGone.current = () => {
     if (!session || !q) return;
-    toast("That question's episode was deleted, so it was skipped");
-    const m = missed.filter((x) => x !== q.id);
+    toast("That episode was deleted, so its questions were skipped");
+    const epId = q.episode.id;
+    const goneIds = new Set(session.questions.filter((x) => x.episode.id === epId).map((x) => x.id));
+    const m = missed.filter((x) => !goneIds.has(x));
     if (phase === "main") {
-      if (!isLast) {
-        patch({ questions: session.questions.filter((x) => x.id !== q.id), missed: m });
+      const rest = session.questions.filter((x, i) => i < idx || x.episode.id !== epId);
+      if (rest.length > idx) {
+        patch({ questions: rest, missed: m });
         return resetQuestion();
       }
       const again = m.filter((x) => !suspended.has(x));
-      patch({ missed: m });
-      return again.length ? runFinish({ enterIntro: { nextIndex: idx + 1, again } }) : runFinish();
+      patch({ questions: rest, missed: m });
+      return again.length ? runFinish({ enterIntro: { nextIndex: idx, again } }) : runFinish();
     }
-    patch({ missed: m });
-    if (ri < m.length) return resetQuestion();
+    const nextRi = missed.slice(0, ri).filter((x) => !goneIds.has(x)).length;
+    patch({ missed: m, repeat_index: nextRi });
+    if (nextRi < m.length) return resetQuestion();
     runOpenResults();
+  };
+
+  const onMutationError = (e: Error) => {
+    if (isQuestionGone(e)) return skipGone.current();
+    if (isAttemptGone(e)) {
+      toast("This quiz's episode was deleted, so the quiz is gone");
+      return navigate("/", { replace: true });
+    }
+    toast.error(e.message);
   };
 
   useEffect(() => {
