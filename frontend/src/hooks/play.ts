@@ -31,7 +31,7 @@ export function useStartReview() {
   return useMutation({
     mutationFn: async (v: { subject_id?: number; subject_color?: string; title?: string } = {}) => {
       const r = await api.reviewSession(v.subject_id ? { subject_id: v.subject_id } : {});
-      if (!r.questions.length) throw new Error("Nothing to review right now. Come back later!");
+      if (!r.questions.length) throw new Error("Nothing to review right now. Check back later.");
       saveSession({
         attempt_id: r.attempt_id, quiz_id: r.quiz_id, kind: "review", title: v.title ?? "Daily review", episode_id: null,
         image_url: null, color: v.subject_color ?? "#1db954", questions: r.questions, index: 0,

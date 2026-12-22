@@ -77,7 +77,7 @@ function JobProgress({ jobId, onDone }: { jobId: number; onDone: (j: Job) => voi
       <div className="gen-foot">
         <div className="gen-tip" key={tip}><Brain size={16} /> {TIPS[tip]}</div>
         <div className="muted small">
-          Long episodes take 2–6 minutes{elapsed > 20 ? ` · ${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, "0")} so far` : ""}. Feel free to leave; it keeps going and we'll tell you when it's ready.
+          Long episodes take 2–6 minutes{elapsed > 20 ? ` · ${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, "0")} so far` : ""}. You can leave this page; it keeps going and we'll tell you when it's ready.
         </div>
       </div>
     </section>
