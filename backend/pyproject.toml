@@ -1,7 +1,7 @@
 [project]
 name = "academy"
 version = "0.1.0"
-description = "Spodify Academy — quizzes and spaced review built from the podcasts you listen to"
+description = "Spodify Academy: quizzes and spaced review built from the podcasts you listen to"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

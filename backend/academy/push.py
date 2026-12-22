@@ -75,7 +75,7 @@ def unsubscribe(endpoint: str) -> None:
 def send_all(title: str, body: str, *, url: str = "/", tag: str = "academy") -> int:
     """Send to every subscription; returns how many accepted it.
 
-    404/410 mean the browser dropped the subscription — delete it. Other
+    404/410 mean the browser dropped the subscription, so delete it. Other
     failures are logged and the subscription is kept for next time.
     """
     with tx() as conn:
@@ -108,6 +108,6 @@ def send_all(title: str, body: str, *, url: str = "/", tag: str = "academy") -> 
                     log.warning("push to %s failed: %s", endpoint[:60], e)
             except (requests.RequestException, ValueError, KeyError, TypeError) as e:
                 log.warning("push to %s failed: %s", endpoint[:60], e)
-            except Exception as e:  # noqa: BLE001 — one bad device must not abort others
+            except Exception as e:  # noqa: BLE001 (one bad device must not abort others)
                 log.warning("push to %s failed unexpectedly: %s", endpoint[:60], e)
     return sent

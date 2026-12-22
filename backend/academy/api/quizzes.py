@@ -72,7 +72,7 @@ def start_attempt(quiz_id: int, body: AttemptRequest | None = None) -> dict:
             prev_qids, answers, _, _ = score_attempt(conn, prev)  # only questions that still exist
             qids = [q for q in prev_qids if q not in answers or (answers[q]["score"] or 0) < 1]
             if not qids:
-                raise HTTPException(400, "Nothing to retake — every answer in that attempt was right.")
+                raise HTTPException(400, "Nothing to retake: every answer in that attempt was right.")
         if not qids:
             raise HTTPException(400, "This quiz has no questions.")
         attempt_id = create_attempt(conn, quiz_id, qids, body.only_missed_from)

@@ -40,10 +40,10 @@ _PART_RE = re.compile(
     re.IGNORECASE,
 )
 _EP_EXPLICIT_RE = re.compile(
-    r"(?:^|[\s(\[|:\-–—])(?:#\s*(\d+)|ep(?:isode)?\.?\s*#?(\d+)|no\.\s*(\d+))\b",
+    r"(?:^|[\s(\[|:\-\u2013\u2014])(?:#\s*(\d+)|ep(?:isode)?\.?\s*#?(\d+)|no\.\s*(\d+))\b",
     re.IGNORECASE,
 )
-_EP_LEADING_RE = re.compile(r"^\s*(\d{1,5})\s*[.:\-–—|]\s+")
+_EP_LEADING_RE = re.compile(r"^\s*(\d{1,5})\s*[.:\-\u2013\u2014|]\s+")
 _NOISE = re.compile(
     r"\b(?:podcast|full episode|official|video|audio|hd|4k|\d{4} remaster(?:ed)?|with)\b",
     re.IGNORECASE,
@@ -171,7 +171,7 @@ def channel_matches(show_name: str | None, channel: str | None) -> bool:
 
 def search_title(title: str) -> str:
     """Title stripped of a leading episode number and trailing "(Part 1)"-style notes, for a second search."""
-    t = re.sub(r"^\s*(?:#|ep(?:isode)?\.?\s*)?\d+\s*[.:\-–—|]\s*", "", title or "", flags=re.IGNORECASE)
+    t = re.sub(r"^\s*(?:#|ep(?:isode)?\.?\s*)?\d+\s*[.:\-\u2013\u2014|]\s*", "", title or "", flags=re.IGNORECASE)
     t = re.sub(r"\s*[(\[][^)\]]*[)\]]\s*$", "", t)
     return t.strip() or title
 

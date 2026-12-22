@@ -141,7 +141,7 @@ def questions_by_id(conn: sqlite3.Connection, ids: list[int]) -> dict[int, sqlit
 
 
 def question_out(q: sqlite3.Row) -> dict:
-    """A question as sent to the player — no answer fields."""
+    """A question as sent to the player, without the answer fields."""
     return {
         "id": q["id"], "type": q["type"], "tier": q["tier"], "concept": q["concept"], "prompt": q["prompt"],
         "choices": loads(q["choices"]),

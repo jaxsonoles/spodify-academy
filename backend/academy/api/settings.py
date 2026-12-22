@@ -1,4 +1,4 @@
-"""GET/PUT /api/settings — user preferences plus read-only integration status."""
+"""GET/PUT /api/settings: user preferences plus read-only integration status."""
 
 from __future__ import annotations
 

@@ -115,8 +115,8 @@ class ClaudeCLIProvider:
 class AnthropicAPIProvider:
     """Anthropic Messages API with JSON structured output (`output_config.format`).
 
-    Opus 5.5 rejects forced tool_choice, so structured output — not a forced
-    tool call — is what guarantees the shape. Streaming keeps a long
+    Opus 5.5 rejects forced tool_choice, so structured output (not a forced
+    tool call) is what guarantees the shape. Streaming keeps a long
     generation clear of HTTP timeouts.
     """
 

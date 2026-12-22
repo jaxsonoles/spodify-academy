@@ -2,7 +2,7 @@
 
 Definitions (kept in one place so every screen agrees):
 - Episode score: the latest *finished, full* attempt on one of the episode's
-  own quizzes. "Retake my misses" attempts and review sessions don't count —
+  own quizzes. "Retake my misses" attempts and review sessions don't count:
   they cover a subset of questions and would inflate the score.
 - Subject average: mean of its episodes' scores.
 - Retention: mean FSRS retrievability of active cards reviewed at least twice or

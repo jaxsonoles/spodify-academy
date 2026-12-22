@@ -41,7 +41,7 @@ async def lifespan(app: FastAPI):
         log.warning("marked %d interrupted job(s) as failed", failed)
     if "localhost" in settings.contact_email.lower():
         log.warning(
-            "ACADEMY_CONTACT_EMAIL is %r; some web-push services may reject a localhost contact — "
+            "ACADEMY_CONTACT_EMAIL is %r; some web-push services may reject a localhost contact, so "
             "set a real mailto: email or https: URL in .env",
             settings.contact_email,
         )

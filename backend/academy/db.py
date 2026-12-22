@@ -2,7 +2,7 @@
 request handlers can read and write concurrently.
 
 `get_setting` / `set_setting` are the shared key-value store (JSON values) used
-by every module — keep their signatures stable.
+by every module, so keep their signatures stable.
 
 Schema lives in `schema.sql` (version 1, never edited). Later changes go in `MIGRATIONS`,
 keyed by the `user_version` they produce, so an existing database is upgraded

@@ -57,7 +57,7 @@ def make_quiz(ctx: JobContext, episode_id: int, *, requested: int | None = None,
         heard_until = episode["resume_s"]
         segments = heard_segments(segments, heard_until)
         if heard_until < MIN_HEARD_S or not segments:
-            raise UserError(f"You've only heard {heard_until // 60} min of this episode so far — "
+            raise UserError(f"You've only heard {heard_until // 60} min of this episode so far. "
                             "listen a bit further, then make the quiz.")
         words = sum(len(s["text"].split()) for s in segments)
         duration = heard_until
@@ -180,8 +180,8 @@ def start_sync_job() -> dict:
 
 
 def sync_spotify(ctx: JobContext) -> list[int]:
-    """Pull listening history. Returns newly fully-played episode ids — empty on
-    the very first sync, so connecting Spotify doesn't announce 50 old episodes —
+    """Pull listening history. Returns newly fully-played episode ids (empty on
+    the very first sync, so connecting Spotify doesn't announce 50 old episodes)
     and queues them for the next daily reminder (scheduler.py)."""
     from .library import upsert_spotify_episodes
     from .spotify import listening_history

@@ -109,12 +109,12 @@ def _token_request(data: dict) -> dict:
             err, desc = body.get("error", ""), body.get("error_description", "")
             if err == "invalid_client":
                 raise SpotifyAuthError(
-                    "Spotify rejected the client id/secret — check SPOTIFY_CLIENT_ID/SECRET",
+                    "Spotify rejected the client id/secret; check SPOTIFY_CLIENT_ID/SECRET",
                     code="invalid_client",
                 )
             if err == "invalid_grant":
                 raise SpotifyAuthError(
-                    f"Spotify login expired or was revoked — reconnect Spotify ({desc or err})",
+                    f"Spotify login expired or was revoked; reconnect Spotify ({desc or err})",
                     code="invalid_grant",
                 )
             raise SpotifyError(f"Spotify token request failed (HTTP {r.status_code}: {desc or err or r.text[:120]})")
@@ -215,10 +215,10 @@ def _api(path: str, params: dict | None = None) -> Any:
                 reason = None
             if reason == "QUOTA_EXCEEDED":  # Personal-tier account quota: Spotify says don't auto-retry
                 hours = max(1, round(wait / 3600))
-                raise SpotifyError(f"Spotify API quota for this app is used up — it resets in about {hours} h")
+                raise SpotifyError(f"Spotify API quota for this app is used up; it resets in about {hours} h")
             attempts_429 += 1
             if wait > MAX_RETRY_AFTER_S or attempts_429 > 3:
-                raise SpotifyError(f"Spotify rate limit hit — try again in {max(1, round(wait / 60))} min")
+                raise SpotifyError(f"Spotify rate limit hit; try again in {max(1, round(wait / 60))} min")
             time.sleep(wait)
             continue
         if r.status_code >= 500 and not server_retry:
@@ -231,7 +231,7 @@ def _api(path: str, params: dict | None = None) -> Any:
             except (ValueError, AttributeError):
                 msg = r.text[:200]
             if r.status_code == 401:
-                raise SpotifyAuthError("Spotify session expired — reconnect Spotify")
+                raise SpotifyAuthError("Spotify session expired; reconnect Spotify")
             if r.status_code == 403:
                 raise SpotifyError(
                     "Spotify refused the request (403). In Development/Personal mode your Spotify account must be "

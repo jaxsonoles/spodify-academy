@@ -142,7 +142,7 @@ def import_youtube(conn: sqlite3.Connection, url: str) -> int:
         return row["id"]
     try:
         meta = video_metadata(video_id)
-    except Exception as e:  # noqa: BLE001 — yt-dlp raises many types; all mean "couldn't read it"
+    except Exception as e:  # noqa: BLE001 (yt-dlp raises many types; all mean "couldn't read it")
         raise UserError(f"Couldn't read that YouTube video: {e}") from e
     return insert_episode(
         conn, source="youtube", youtube_id=video_id,
@@ -174,7 +174,7 @@ def import_rss(conn: sqlite3.Connection, feed_url: str, guid: str) -> int:
     try:
         items = feed_episodes(feed_url, limit=1000)
         show = feed_info(feed_url)
-    except Exception as e:  # noqa: BLE001 — network/parse errors all mean "couldn't read the feed"
+    except Exception as e:  # noqa: BLE001 (network/parse errors all mean "couldn't read the feed")
         raise UserError(f"Couldn't read that podcast feed: {e}") from e
     item = next((i for i in items if i.get("guid") == guid), None)
     if item is None:

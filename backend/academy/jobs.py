@@ -93,7 +93,7 @@ def run(job_id: int, fn: Callable[[JobContext], Any]) -> Any:
     ctx.update(status="running")
     try:
         result = fn(ctx)
-    except Exception as e:  # noqa: BLE001 — every failure becomes a failed job, never a dead thread
+    except Exception as e:  # noqa: BLE001 (every failure becomes a failed job, never a dead thread)
         log.exception("job %s failed", job_id)
         ctx.update(status="failed", error=_readable(e), message="Failed")
         return None

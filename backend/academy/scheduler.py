@@ -30,7 +30,7 @@ async def run_forever(interval_s: float = 60) -> None:
     while True:
         try:
             await asyncio.to_thread(tick)
-        except Exception:  # noqa: BLE001 — a bad tick must not kill the loop
+        except Exception:  # noqa: BLE001 (a bad tick must not kill the loop)
             log.exception("scheduler tick failed")
         await asyncio.sleep(interval_s)
 
@@ -57,7 +57,7 @@ BACKOFF_AFTER_IGNORED = 3
 # (title, body) for a day with due cards. Fields: due, cards, mins, show.
 TEMPLATES = [
     ("{cards} due", "About {mins} min · {show} first"),
-    ("Review time", "{cards}, ~{mins} min — starting with {show}"),
+    ("Review time", "{cards}, ~{mins} min, starting with {show}"),
     ("Before it fades", "{show} and more: {cards}, about {mins} min"),
     ("{mins} minutes?", "That's all today's {cards} take. First up: {show}"),
     ("Keep it fresh", "{cards} due (~{mins} min), including {show}"),
@@ -65,7 +65,7 @@ TEMPLATES = [
 ]
 # Nothing due, but an episode was just finished. Fields: title, show.
 FRESH_TEMPLATES = [
-    ("Fresh in your head", "You finished {title} — quiz it while it's fresh?"),
+    ("Fresh in your head", "You finished {title}. Quiz it while it's fresh?"),
     ("Quiz time", "{show}: “{title}” is ready for a quiz"),
     ("While you remember it", "A few questions on {title}?"),
 ]
@@ -135,7 +135,7 @@ def reminder_message(
         fields = {"title": _short(fresh["title"]), "show": fresh["show_name"] or "New episode"}
         return tuple(t.format(**fields) for t in FRESH_TEMPLATES[wording % len(FRESH_TEMPLATES)])  # type: ignore[return-value]
     if streak_days:
-        return "Keep it going", f"Nothing due — one quick quiz keeps your {streak_days}-day streak alive"
+        return "Keep it going", f"Nothing due. One quick quiz keeps your {streak_days}-day streak alive"
     return "Learn something today", "Pick an episode you listened to and quiz yourself."
 
 

@@ -55,7 +55,7 @@ def callback(code: str | None = None, state: str | None = None, error: str | Non
     try:
         spotify.exchange_code(code)
         user = spotify.current_user()
-    except Exception:  # noqa: BLE001 — any failure here means "not connected"; details go to the log
+    except Exception:  # noqa: BLE001 (any failure here means "not connected"; details go to the log)
         spotify.disconnect()
         log.exception("spotify token exchange failed")
         return RedirectResponse("/?spotify=error", status_code=302)

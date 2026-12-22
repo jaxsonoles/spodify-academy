@@ -1,6 +1,6 @@
 # API contract
 
-All endpoints are JSON under `/api`. Single user — no auth beyond the tailnet.
+All endpoints are JSON under `/api`. Single user, no auth beyond the tailnet.
 Errors: non-2xx with `{"detail": "human readable message"}`.
 Cross-site writes are refused: a `POST`/`PUT`/`PATCH`/`DELETE` under `/api` gets `403` when
 `Sec-Fetch-Site` is present and not `same-origin` or `none`, or, without that header, when `Origin` is
@@ -139,7 +139,7 @@ interface Job {
 - `PATCH /api/episodes/{id}` `{ subject_id?: number, subject_name?: string }` → `EpisodeDetail` (`subject_name` creates the subject if new; blank names return 400)
 - `DELETE /api/episodes/{id}` → `{ ok: true }`
 - `GET /api/episodes/{id}/transcript` → `{ source: string; segments: { start: number; text: string }[] }`
-- `POST /api/episodes/{id}/quiz` `{ question_count?: number, focus?: string }` → `Job` — fetches the transcript if missing, then generates a quiz (also sets subject/topics/guide on the first run). If a quiz already exists, generates a fresh set avoiding earlier questions. If a quiz job for the episode is already queued or running, returns that job instead of starting another. For a Spotify episode still `in_progress`, only the part before the resume point is quizzed.
+- `POST /api/episodes/{id}/quiz` `{ question_count?: number, focus?: string }` → `Job`. Fetches the transcript if missing, then generates a quiz (also sets subject/topics/guide on the first run). If a quiz already exists, generates a fresh set avoiding earlier questions. If a quiz job for the episode is already queued or running, returns that job instead of starting another. For a Spotify episode still `in_progress`, only the part before the resume point is quizzed.
 - `POST /api/import/youtube` `{ url: string, make_quiz?: boolean (default true) }` → `{ episode: EpisodeSummary, job: Job | null }`
 - `GET /api/search/podcasts?q=` → `{ itunes_id: number, title: string, publisher: string, image_url: string, feed_url: string }[]`
 - `GET /api/search/episodes?feed_url=` → `{ guid: string, title: string, release_date: string, duration_s: number | null, image_url: string | null, has_transcript: boolean, episode_id: number | null }[]` (`episode_id` is the matching episode already in the library, matched by RSS guid or exact title within the same show)
@@ -169,15 +169,15 @@ interface Job {
     repeat: boolean;                  // true for a re-ask (see below): practice only
   }
   ```
-- `POST /api/attempts/{id}/self-grade` `{ question_id, score?: 0 | 0.5 | 1, key_points_hit?: number[] }` → `{ ok: true, score: number }`
-  — when `key_points_hit` (indexes into `key_points`) is sent the server derives the score: all hit → 1, at least half → 0.5, else 0. (Learners over-rate their own free recall; a checklist is more honest than a gut call.) `key_points_hit` wins when both are sent; `score` is for questions without key points. A short answer never self-graded counts as 0 at finish. A non-repeat self-grade on a finished attempt returns `409`. Grading a re-ask returns `{ ok: true, score, repeat: true }` (accepted even after `finish`) and doesn't change the attempt score or FSRS card.
+- `POST /api/attempts/{id}/self-grade` `{ question_id, score?: 0 | 0.5 | 1, key_points_hit?: number[] }` → `{ ok: true, score: number }`.
+  When `key_points_hit` (indexes into `key_points`) is sent the server derives the score: all hit → 1, at least half → 0.5, else 0. (Learners over-rate their own free recall; a checklist is more honest than a gut call.) `key_points_hit` wins when both are sent; `score` is for questions without key points. A short answer never self-graded counts as 0 at finish. A non-repeat self-grade on a finished attempt returns `409`. Grading a re-ask returns `{ ok: true, score, repeat: true }` (accepted even after `finish`) and doesn't change the attempt score or FSRS card.
 - **Re-asks:** the player re-asks each missed question once more at the end of the session (successive relearning).
   `answer` may therefore be called twice for the same question in one attempt; only the **first** answer counts toward
   the score and the FSRS card. Once a question has a recorded score, a subsequent `answer` call carries `repeat: true` (a repeat call while a short answer still has `score: null` updates the pending first-pass row in place with `repeat: false`). A third call overwrites the stored re-ask; a re-ask is accepted even after `finish`, but a first answer (or updating a pending ungraded short answer) is not: `409`.
 - **Deleted questions:** deleting an episode deletes its questions, even ones in an open attempt. `answer` and
   `self-grade` then return `404` for them (the player skips the question), and an unfinished attempt's `correct`/`total`
   count only questions that still exist. A finished attempt keeps the totals stored at `finish`.
-- `POST /api/cards/{question_id}/suspend` `{ suspended: boolean }` → `{ ok: true }` — "don't ask me this again" (bad or trivial question). Suspended cards never appear in review and are left out of every due count and retention figure. `{ suspended: false }` undoes it.
+- `POST /api/cards/{question_id}/suspend` `{ suspended: boolean }` → `{ ok: true }`. "Don't ask me this again" (bad or trivial question). Suspended cards never appear in review and are left out of every due count and retention figure. `{ suspended: false }` undoes it.
 - `POST /api/attempts/{id}/finish` →
   ```ts
   {
@@ -200,7 +200,7 @@ The first answer to a question in an episode quiz or review session updates that
 ## Review (spaced repetition)
 
 - `GET /api/review/summary` → `{ due_count: number; due_by_subject: { subject: Subject; due: number }[]; next_due_at: string | null; new_cards: number }`
-- `POST /api/review/session` `{ limit?: number (default: the daily goal), subject_id?: number }` → `{ quiz_id, attempt_id, questions: Question[] }` — interleaved across episodes/subjects, ordered by lowest current retrievability (most likely forgotten first). In review the player hides MCQ choices until the learner taps "Show choices" (recall before recognition).
+- `POST /api/review/session` `{ limit?: number (default: the daily goal), subject_id?: number }` → `{ quiz_id, attempt_id, questions: Question[] }`. Interleaved across episodes/subjects, ordered by lowest current retrievability (most likely forgotten first). In review the player hides MCQ choices until the learner taps "Show choices" (recall before recognition).
 
 ## Subjects
 

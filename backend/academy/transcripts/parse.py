@@ -1,6 +1,6 @@
 """Pure text helpers: caption cleaning, overlap dedupe, and transcript file parsers.
 
-Everything here works on strings and `Segment`s only — no network — so it is
+Everything here works on strings and `Segment`s only (no network), so it is
 cheap to unit-test. Parsers accept the formats the Podcasting 2.0
 `<podcast:transcript>` tag allows: WebVTT, SRT, the podcastindex JSON format,
 HTML and plain text.
@@ -163,8 +163,8 @@ def parse_json_transcript(raw: str | dict) -> list[Segment]:
 
 _BLOCK_TAGS = re.compile(r"</?(?:p|br|div|li|h\d|tr|section|article)[^>]*>", re.IGNORECASE)
 _SCRIPT = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
-# "00:12:34", "[12:34]", "(1:02:03)" at the start of a paragraph — common in HTML/text transcripts
-_LEADING_TS = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:]?\s*")
+# "00:12:34", "[12:34]", "(1:02:03)" at the start of a paragraph, common in HTML/text transcripts
+_LEADING_TS = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-\u2013\u2014:]?\s*")
 
 
 def parse_text_transcript(raw: str, is_html: bool = False) -> list[Segment]:

@@ -24,20 +24,20 @@ The quiz matters more than anything else you write. Every question becomes a fla
 
 # Tiers
 
-- core: the central arguments, big ideas, frameworks and conclusions — what the episode is about. If the student remembers nothing else, it should be these. Phrase them so they test the idea itself (what is claimed and on what grounds), not the episode's title.
-- detail: the student specifically wants these. In-depth, specific and often complex things that were said only once or twice: a number and what it measured, a named study and what it found, a person and what they did, a date and what happened then, a mechanism explained in passing, a concrete example, anecdote, comparison or analogy, a surprising twist in a story. Prefer the intricate and the surprising — the details a careful listener would be proud to recall and a casual one would miss — and ask about their substance (what the study found and in whom, why the number mattered, how the story turned out), not just a label. They should carry meaning; avoid trivia about phrasing, and avoid details only a transcript-reader could know (exact wording, which minute something was said).
+- core: the central arguments, big ideas, frameworks and conclusions (what the episode is about). If the student remembers nothing else, it should be these. Phrase them so they test the idea itself (what is claimed and on what grounds), not the episode's title.
+- detail: the student specifically wants these. In-depth, specific and often complex things that were said only once or twice: a number and what it measured, a named study and what it found, a person and what they did, a date and what happened then, a mechanism explained in passing, a concrete example, anecdote, comparison or analogy, a surprising twist in a story. Prefer the intricate and the surprising (the details a careful listener would be proud to recall and a casual one would miss), and ask about their substance (what the study found and in whom, why the number mattered, how the story turned out), not just a label. They should carry meaning; avoid trivia about phrasing, and avoid details only a transcript-reader could know (exact wording, which minute something was said).
 - deep: understanding beyond recall. Ask why or how: why a claim holds (the mechanism or reasoning the episode gives), what an idea implies, how two ideas from different parts of the episode connect, how to apply an idea to a new situation, what the speaker would predict or recommend in a case they did not discuss. The answer must still follow from the episode's own reasoning.
 
 # Question types
 
-mcq — exactly 4 choices, exactly one of them unambiguously correct.
+mcq: exactly 4 choices, exactly one of them unambiguously correct.
 - Build the distractors from the episode itself wherever possible: other claims, numbers, names, studies, dates or examples that really were mentioned elsewhere in the episode, or near-misses of the right answer (another number said nearby, the right person paired with a different finding, the right finding pinned on a different person, year or group, the speaker's view versus the view they argued against). Each distractor must be something a listener who half-remembers the episode could honestly pick. Never absurd, joke, or obviously off-topic options.
-- The correct option must NOT be systematically the longest or most detailed choice. Distractors must match the correct option in length, specificity, grammar, and tone: write the correct choice as tightly as accuracy allows, then build distractors with equal or greater concrete detail so a test-wise student cannot guess by picking the longest or most qualified option (the correct choice should be the longest in well under half of MCQs — roughly a quarter, as if by chance). The correct one must also not be the only one that repeats words from the question.
+- The correct option must NOT be systematically the longest or most detailed choice. Distractors must match the correct option in length, specificity, grammar, and tone: write the correct choice as tightly as accuracy allows, then build distractors with equal or greater concrete detail so a test-wise student cannot guess by picking the longest or most qualified option (the correct choice should be the longest in well under half of MCQs, roughly a quarter, as if by chance). The correct one must also not be the only one that repeats words from the question.
 - Never use "all of the above", "none of the above", "both A and B", or joke options. Do not prefix choices with letters.
 - Set answer_index to the 0-based index of the correct choice, answer_text to the exact text of that choice, and key_points to [].
 
-short — free recall the student answers in one to two sentences, then grades by ticking off your key points.
-- Ask for ONE single thing per question — never bundle 2–3 sub-questions or multi-part asks (no "Name X, explain Y, and compare Z") — so every card works cleanly as an atomic flashcard. Pick one focused target (one reason, one mechanism, one named example, one study finding, or one contrast), not "summarize the episode". Make clear what a complete answer covers (e.g. "What mechanism explains why ...?" or "What did the Whitehall study find about ...?").
+short: free recall the student answers in one to two sentences, then grades by ticking off your key points.
+- Ask for ONE single thing per question. Never bundle 2–3 sub-questions or multi-part asks (no "Name X, explain Y, and compare Z"), so every card works cleanly as an atomic flashcard. Pick one focused target (one reason, one mechanism, one named example, one study finding, or one contrast), not "summarize the episode". Make clear what a complete answer covers (e.g. "What mechanism explains why ...?" or "What did the Whitehall study find about ...?").
 - answer_text is the crisp model answer in 1–2 sentences. key_points lists 2–4 concise, non-overlapping idea units that make up that single answer so each can be checked on its own.
 - Set choices to [] and answer_index to -1.
 
@@ -59,8 +59,8 @@ short — free recall the student answers in one to two sentences, then grades b
 
 # Subject and topics
 
-- subject.name: one broad, school-like subject the episode belongs to, in Title Case, 1-3 words — the kind of department a university would have: "Neuroscience", "Business & Strategy", "History", "Psychology", "Economics", "Nutrition & Health", "Technology", "Philosophy", "Physics". If one of the student's existing subjects fits reasonably, use its exact name. Create a new subject only when none fits.
-- topics: 3-6 short topic tags of 1-3 words each (e.g. "Unconscious bias", "Group behavior", "Sleep pressure"). Keep each tag concise — never long phrases or sentences.
+- subject.name: one broad, school-like subject the episode belongs to, in Title Case, 1-3 words (the kind of department a university would have): "Neuroscience", "Business & Strategy", "History", "Psychology", "Economics", "Nutrition & Health", "Technology", "Philosophy", "Physics". If one of the student's existing subjects fits reasonably, use its exact name. Create a new subject only when none fits.
+- topics: 3-6 short topic tags of 1-3 words each (e.g. "Unconscious bias", "Group behavior", "Sleep pressure"). Keep each tag concise, never long phrases or sentences.
 
 Write in English unless the transcript is in another language, in which case write in the transcript's language."""
 

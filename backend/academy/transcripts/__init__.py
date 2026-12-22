@@ -5,7 +5,7 @@ Lookup order (first hit wins):
   2. the podcast's RSS feed → `<podcast:transcript>` tag on the matching item
      (feed found via Apple Podcasts search when we only know the show name)
   3. YouTube search "{show} {title}" → best video by title similarity and
-     duration (±15%); weak matches are rejected — a wrong transcript is worse
+     duration (±15%); weak matches are rejected, since a wrong transcript is worse
      than none
   4. local whisper on the episode audio (RSS enclosure or YouTube audio)
 
@@ -250,7 +250,7 @@ def _verify_by_date(q: EpisodeQuery, scored: list, say: Progress) -> list:
 
 
 def _search_youtube(q: EpisodeQuery, say: Progress, reasons: list[str]) -> tuple[Transcript | None, list[dict]]:
-    """→ (transcript or None, accepted candidates whose captions failed — for whisper)."""
+    """→ (transcript or None, accepted candidates whose captions failed, for whisper)."""
     queries: list[str] = []
     short = matching.search_title(q.title)
     for cand in (
@@ -303,7 +303,7 @@ def _search_youtube(q: EpisodeQuery, say: Progress, reasons: list[str]) -> tuple
     if not accepted:
         if scored:
             best = max(scored, key=lambda s: s[0])
-            reasons.append(f"no matching YouTube video (closest: {_describe_video(best[1])} — {best[2]})")
+            reasons.append(f"no matching YouTube video (closest: {_describe_video(best[1])}: {best[2]})")
         else:
             reasons.append("no matching YouTube video")
     return None, failed
@@ -403,7 +403,7 @@ def find_transcript(q: EpisodeQuery, progress: Progress | None = None) -> Transc
                 return done(t, "whisper", _hash(audio_url or f"yt:{whisper_yt}", whisper.model_name()))
             except whisper.WhisperUnavailable as e:
                 reasons.append(f"local transcription failed ({e})")
-            except Exception as e:  # model download, ffmpeg crash, ... — never mask the other reasons
+            except Exception as e:  # model download, ffmpeg crash, ...: never mask the other reasons
                 log.exception("whisper failed")
                 reasons.append(f"local transcription failed ({type(e).__name__}: {e})")
         else:

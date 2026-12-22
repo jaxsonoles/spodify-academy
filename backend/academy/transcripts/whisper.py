@@ -172,7 +172,7 @@ def _check_speech(segments: list[Segment], seconds: float) -> None:
     minutes = seconds / 60
     if minutes >= 2 and words < MIN_WORDS_PER_MIN * minutes:
         raise WhisperUnavailable(
-            f"the audio has almost no speech ({words} words in {minutes:.0f} min) — is it music or ambient sound?"
+            f"the audio has almost no speech ({words} words in {minutes:.0f} min). Is it music or ambient sound?"
         )
 
 
@@ -233,7 +233,7 @@ def transcribe(
                         _check_speech(segments, offset)
     segments = dedupe_segments(segments, drop_overlap=False)
     if not segments:
-        raise WhisperUnavailable("no speech in the audio — is it silent or music only?")
+        raise WhisperUnavailable("no speech in the audio. Is it silent or music only?")
     _check_speech(segments, total_s)
     return segments, {
         "language": language,

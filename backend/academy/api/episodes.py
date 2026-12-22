@@ -89,7 +89,7 @@ def get_transcript(episode_id: int) -> dict:
         library.get_episode(conn, episode_id)
         t = library.load_transcript(conn, episode_id)
     if t is None:
-        raise HTTPException(404, "No transcript yet — it's fetched when the first quiz is made.")
+        raise HTTPException(404, "No transcript yet. It's fetched when the first quiz is made.")
     return {"source": t["source"], "segments": t["segments"]}
 
 

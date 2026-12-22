@@ -36,7 +36,7 @@ def test_streak_uses_local_days_and_survives_an_unstudied_today(fresh_db):
             _answer_at(conn, today - timedelta(days=days_ago))
         s = grades.streak(conn)
         assert (s["current"], s["longest"], s["studied_today"]) == (3, 3, False)
-        # 23:30 local yesterday is 05:30 UTC today — still counts as yesterday.
+        # 23:30 local yesterday is 05:30 UTC today, which still counts as yesterday.
         late = (today - timedelta(days=4)).replace(hour=23, minute=30)
         assert late.astimezone(UTC).date() != late.date()
         _answer_at(conn, late)
