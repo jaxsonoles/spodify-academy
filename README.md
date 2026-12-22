@@ -79,7 +79,7 @@ It's a single-user app meant to run on a machine you own, behind
 [Tailscale](https://tailscale.com). One Python process serves both the API and
 the built frontend.
 
-You'll need Python 3.14 with [uv](https://docs.astral.sh/uv/), Node 22, and the
+You'll need Python 3.12 or newer with [uv](https://docs.astral.sh/uv/), Node 22, and the
 [Claude Code](https://claude.com/claude-code) CLI logged in with your
 subscription.
 
