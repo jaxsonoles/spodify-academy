@@ -1,8 +1,8 @@
 # Architecture
 
-Spodify Academy turns podcasts you actually listened to into quizzes, then keeps
-the material alive with spaced review. Single user, runs on `birdserv`, reached
-over `tailscale serve`.
+Spodify Academy turns podcasts you listened to into quizzes, then brings the
+questions back with spaced review. It has one user, runs on a home server, and is
+reached over `tailscale serve`.
 
 ```
  Spotify Web API ──┐                         ┌── claude -p --model opus  (default, subscription)
@@ -19,9 +19,9 @@ over `tailscale serve`.
 ```
 
 One process (`uvicorn academy.main:app`) serves both the API and the built
-frontend on **127.0.0.1:8980**. Tailscale serves it on
-`https://birdserv.tail746162.ts.net:8446` (HTTPS is required for the service
-worker, web push, and the Spotify redirect URI).
+frontend on 127.0.0.1:8980. Tailscale serves it on
+`https://your-machine.your-tailnet.ts.net:8446`. The service worker, web push
+and the Spotify redirect URI all need HTTPS.
 
 ## Layout
 
@@ -33,7 +33,10 @@ backend/
     config.py               Settings from env / .env (see docs/SETUP.md)
     db.py                   sqlite3 connection helper, schema + migrations, row helpers
     schema.sql              DDL
-    api/                    routers: home, episodes, quizzes, review, subjects, stats, settings, push, spotify, jobs, search
+    api/                    routers: home (+ stats), episodes, quizzes, review, subjects, settings, push, spotify, jobs, search; views.py builds the shared JSON shapes
+    library.py              subjects, episodes and transcripts persistence; re-imports return the existing episode
+    prefs.py                user preferences in settings, with their defaults
+    netsafe.py              SSRF guard for user- and feed-supplied URLs, Retry-After parsing
     jobs.py                 background job runner (thread pool) + job table progress updates
     pipeline.py             "make a quiz for episode X": transcript → AI → persist
     ai/
@@ -55,7 +58,9 @@ data/                       (gitignored) academy.db, transcripts cache, vapid ke
 deploy/                     systemd user unit, tailscale serve notes
 ```
 
-## Ingest interfaces (the contract between ingest and core)
+## Ingest interfaces
+
+This is the contract between the ingest modules and the core.
 
 ```python
 # academy/transcripts/__init__.py
@@ -122,12 +127,12 @@ See `backend/academy/schema.sql` for the DDL. Key tables:
 | table | purpose |
 |---|---|
 | `settings(key, value)` | JSON values: spotify tokens, ai provider/model, reminder time, timezone, vapid keys |
-| `subjects` | id, name, color, created_at — every episode lives in exactly one subject |
+| `subjects` | id, name, color, created_at. Every episode belongs to exactly one subject |
 | `episodes` | id, source (`spotify`/`youtube`/`rss`), external ids, title, show_name, image_url, duration_s, release_date, listened (`played`/`in_progress`/`unknown`), subject_id, topics (JSON), guide (JSON: summary, key_ideas, glossary, takeaways) |
 | `transcripts` | episode_id, source, language, segments (JSON), word_count |
 | `quizzes` | id, episode_id (null for review), kind (`episode`/`review`/`retake`), status, model, created_at |
 | `questions` | id, episode_id, origin_quiz_id, type (`mcq`/`short`), tier (`core`/`detail`/`deep`), concept, prompt, choices (JSON), answer_index, answer_text, key_points (JSON), explanation, quote, timestamp_s |
-| `quiz_items` | quiz_id, question_id, position — review quizzes reuse existing questions |
+| `quiz_items` | quiz_id, question_id, position. Review quizzes reuse existing questions |
 | `attempts` | id, quiz_id, started_at, finished_at, correct, total, score_pct |
 | `answers` | attempt_id, question_id, response, score (0, 0.5, 1), confidence (1–3), time_ms |
 | `cards` | question_id PK, FSRS card JSON, due_at, reps, lapses, last_review_at |
@@ -137,21 +142,22 @@ See `backend/academy/schema.sql` for the DDL. Key tables:
 ## Quiz generation
 
 One structured-output call per quiz. The prompt carries the whole timestamped
-transcript (250 min ≈ 55k tokens — fits Opus's context comfortably), episode
+transcript (250 min is about 55k tokens, well within Opus's context), episode
 metadata, the existing subject names (so the model reuses one when it fits), and
 the questions already asked for this episode (so retakes produce new ones).
 
 Question count scales with length: `clamp(round(minutes / 8) + 6, 10, 25)`.
-Tier mix ≈ 35% `core` (big ideas), 35% `detail` (in-depth, specific things said
-once or twice: numbers, names, studies and their findings, mechanisms, examples),
-30% `deep` (why/how, applying and connecting ideas). Type mix ≈ 60% `mcq`, 40%
-`short` (free recall, self-graded by ticking off its 2–4 key points). MCQ
+The tier mix is about 35% `core` (big ideas), 35% `detail` (specific things said
+once or twice: numbers, names, studies and their findings, mechanisms, examples)
+and 30% `deep` (why/how, applying and connecting ideas). The type mix is about
+60% `mcq` and 40% `short` (free recall, self-graded by ticking off its 2–4 key
+points). MCQ
 distractors come from the episode itself (other claims, a number said nearby, the
 right finding pinned on the wrong person) and must be as long and specific as
 the right answer. Sponsor reads and ad segments are never quizzed. Each question
-carries an explanation, a verbatim supporting quote and a timestamp; after
-generation the quote is looked up in the transcript and `timestamp_s` is pinned
-to the segment that contains it (the model only sees ~30 s markers).
+carries an explanation, a verbatim supporting quote and a timestamp. The model
+only sees markers about every 30 s, so after generation the quote is looked up in
+the transcript and `timestamp_s` is pinned to the segment that contains it.
 
 For a Spotify episode that is `in_progress`, only the part heard is quizzed: the
 transcript is cut at `resume_s` and the prompt says so (the question count then
@@ -164,23 +170,23 @@ The structured result is in the envelope's `structured_output` field.
 
 ## Learning loop
 
-See `docs/LEARNING_SCIENCE.md` for the evidence. In short: quiz → immediate
-elaborated feedback → every question becomes an FSRS card → the daily review
-mixes due cards across subjects, lowest retrievability first → misses are
-re-asked at the end of each session → grades per subject.
+`docs/LEARNING_SCIENCE.md` has the evidence. You take a quiz and get feedback
+with an explanation after each answer. Every question becomes an FSRS card. The
+daily review mixes due cards across subjects, lowest retrievability first, and
+re-asks misses at the end of each session. Grades are kept per subject.
 
 FSRS (`srs.py`): `desired_retention 0.9`, no same-day learning or relearning
-steps, `maximum_interval 365` days. Rating: wrong → Again; half-right short
-answer or a correct guess (confidence 1) → Hard; correct with confidence 2, or an
-MCQ at confidence 3 → Good; Easy only for a fully correct short answer at
-confidence 3. Only the first answer to a question in an attempt is a review;
+steps, `maximum_interval 365` days. A wrong answer rates Again. A half-right
+short answer or a correct guess (confidence 1) rates Hard. A correct answer at
+confidence 2, or a correct MCQ at confidence 3, rates Good. Only a fully correct
+short answer at confidence 3 rates Easy. Only the first answer to a question in an attempt is a review;
 re-asks are stored beside it (`answers.repeat_*`) and never change the score or
 the card. Suspended cards (`cards.suspended`) are never due.
 
 Reminders (`scheduler.py`): at most one push a day at `reminder_time`. Skipped
 when the user already studied today and nothing is due. The message names the
-due count, about `0.3 min × due` and a show (the one with the most due cards, or
-an episode the Spotify sync saw finished, which is folded into this push rather
+due count, an estimate of `0.3 min × due`, and a show: the one with the most due
+cards, or an episode the Spotify sync saw finished (folded into this push rather
 than sent on its own). Six wordings rotate. After 3 ignored pushes in a row (no
-study that day after the push) it only sends every other day, until the user
+study that day after the push) it sends only every other day until the user
 studies again.

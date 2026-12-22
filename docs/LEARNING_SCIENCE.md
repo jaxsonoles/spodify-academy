@@ -2,16 +2,15 @@
 
 The research behind Spodify Academy's learning loop: what helps people keep what
 they heard in a 45–250 minute podcast, and what that means for the product.
-This is a practical doc. Each claim has a citation and a link to where it was
-checked. Effect sizes appear only where a primary abstract or a meta-analysis
-confirmed them. Section 4 lists the concrete changes to `ARCHITECTURE.md` and
-`API.md`.
+Each claim has a citation and a link to where it was checked. Effect sizes
+appear only where a primary abstract or a meta-analysis confirmed them.
+Section 4 lists the concrete changes to `ARCHITECTURE.md` and `API.md`.
 
 ---
 
 ## 1. TL;DR: principles ranked for this app
 
-Ranked by **strength of evidence × impact on Spodify Academy**.
+Ranked by strength of evidence × impact on Spodify Academy.
 
 | # | Principle | Evidence | What it means here |
 |---|---|---|---|
@@ -48,8 +47,9 @@ find medium-to-large effects of testing over restudy
 beat concept mapping on inference questions
 ([Karpicke & Blunt 2011](https://pubmed.ncbi.nlm.nih.gov/21252317/)).
 
-**Design.** The quiz is the product; the guide is a reference. Retakes generate
-**new** questions on the same concepts (already planned). Tested knowledge
+**Design.** The quiz is the product; the guide is a reference. Retakes should
+ask **new** questions on the same concepts. They already generate new questions,
+but they don't yet aim at the same concepts on purpose (§3). Tested knowledge
 transfers moderately to new questions and formats
 ([Pan & Rickard 2018](https://sc-pan.github.io/pdf/PR_2018.pdf)), so varied
 wording builds knowledge that doesn't depend on one phrasing.

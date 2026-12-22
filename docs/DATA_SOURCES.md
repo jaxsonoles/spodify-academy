@@ -2,16 +2,17 @@
 
 How Spodify Academy learns what you listened to and finds a transcript for it.
 Code: `backend/academy/{spotify,youtube,podcasts}.py` and `backend/academy/transcripts/`.
-Researched and measured on birdserv in December 2026.
+Researched and measured on my home server (8 cores, no GPU, residential internet)
+in December 2026.
 
 ## Summary
 
 | Need | Source | Key needed | Status |
 |---|---|---|---|
-| What you listened to | Spotify Web API (saved shows' episodes, saved episodes, now playing) | Spotify app (client id + secret), owner needs **Premium** | Implemented, unit-tested with mocked HTTP; not yet run live (no keys) |
+| What you listened to | Spotify Web API (saved shows' episodes, saved episodes, now playing) | Spotify app (client id + secret), owner needs Premium | Implemented, unit-tested with mocked HTTP; not yet run live (no keys) |
 | Find a show's RSS feed | Apple iTunes Search API | none | Works |
 | Transcript, publisher-provided | RSS `<podcast:transcript>` (VTT / SRT / JSON / HTML / text) | none | Works (Acquired, Lenny's, Stuff You Should Know, Darknet Diaries, Buzzsprout shows, Podcasting 2.0) |
-| Transcript, YouTube | captions via `youtube-transcript-api`, search + metadata via `yt-dlp` | none | Works from birdserv's residential IP |
+| Transcript, YouTube | captions via `youtube-transcript-api`, search + metadata via `yt-dlp` | none | Works from a residential IP |
 | Transcript, last resort | local `faster-whisper` (`base.en`, CPU int8) on the episode audio | none | Works; a 2 h episode takes roughly 8–18 min depending on load |
 
 Spotify never gives us transcripts. Its Web API has no transcript endpoint, and
@@ -33,19 +34,19 @@ somewhere else.
    and the episode duration (`meta.timing = "estimated"`).
 3. **YouTube search.** Searches for `"{show} {title}"`, then `"{show} {title without
    '123.' / '(Part 1)'}"`, then `"{title}"`. Each result is scored on title similarity
-   (rapidfuzz, with the show name, episode numbers and `| Show Name` decoration
+   (rapidfuzz, with the show name, episode numbers and `| Show Name` suffixes
    removed). A video is accepted only when:
-   * its title scores 75 or more **and** its duration is within ±15% (at least ±4 min)
+   * its title scores 75 or more and its duration is within ±15% (at least ±4 min)
      of the Spotify duration, or
    * its title scores 88 or more when either duration is unknown, or
-   * its title scores 50 or more **and** the channel is the show's **and** the duration
-     agrees **and** the upload date is within 2 days of the release date. Some shows
+   * its title scores 50 or more, the channel is the show's, the duration agrees,
+     and the upload date is within 2 days of the release date. Some shows
      retitle episodes for YouTube, e.g. "729. Watergate: The Rise of Richard Nixon
      (Part 1)" became "Watergate: The Bizarre Road to Nixon's Political Scandal".
 
    Clips under 5 minutes are always rejected. `meta.match_score`, `meta.matched_by`
    (`search` / `search+date` / `youtube_id`) and `meta.duration_delta` record why a
-   video was accepted. The rule is that **a wrong transcript is worse than none.**
+   video was accepted. A wrong transcript is worse than none, so weak matches are rejected.
 4. **Local whisper** runs on the RSS enclosure audio (or on the matched YouTube
    video's audio if its captions were disabled). It is skipped when there is no
    public audio, which is the case for Spotify-exclusive shows.
@@ -55,13 +56,13 @@ any language, then auto-generated in any language. Cleaning removes `[Music]`,
 `[Applause]`, `(laughter)`, `♪…♪`, `>>` and tags, decodes HTML entities (even when
 double-encoded), and removes the rolling-caption overlap where each cue repeats
 the previous cue's tail. Overlaps of 2 or more words are removed; one-word overlaps
-are kept, so "going to / to the store" stays intact. YouTube auto captions on
-these shows are now punctuated and read well.
+are kept, so "going to / to the store" stays intact. YouTube's auto captions for
+these shows now come punctuated.
 
 On failure, `TranscriptNotFound` carries a message for the UI that lists why each
 step failed, e.g.:
 
-> No transcript found: RSS feed: no episode in the feed matches the title (best title similarity 56); no matching YouTube video (closest: "Electric Sheep in HD Psy Trance…", 161 min — duration differs by 222%); no public audio file to transcribe locally
+> No transcript found: RSS feed: no episode in the feed matches the title (best title similarity 56); no matching YouTube video (closest: "Electric Sheep in HD Psy Trance…", 161 min, duration differs by 222%); no public audio file to transcribe locally
 
 ### Cache
 
@@ -85,9 +86,9 @@ to force a refetch.
 
 We request exactly three scopes: `user-read-playback-position user-library-read user-read-currently-playing`.
 
-What it **doesn't** give us:
+What it doesn't give us:
 * **No podcast listening log.** `GET /me/player/recently-played` returns tracks only ("Currently doesn't support podcast episodes").
-  History is rebuilt from `resume_point`, so it has **no listened-at timestamps**.
+  History is rebuilt from `resume_point`, so it has no listened-at timestamps.
   `listening_history()` sorts the playing episode first, then the rest by release date.
 * **Shows you don't follow are invisible** unless the episode is playing during a sync
   or you saved it to Your Episodes. Tell the user to follow the shows they want quizzes
@@ -101,14 +102,14 @@ What it **doesn't** give us:
 ### Developer-access changes that affect us
 
 * **Feb 2026** ([blog](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security), [migration guide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)):
-  Development Mode became "personal, non-commercial". The **app owner must have Spotify
-  Premium** (if it lapses, the app stops working), there is **one dev Client ID per
-  developer**, and **at most 5 authorized users** per app. Several endpoints were
+  Development Mode became "personal, non-commercial". The app owner must have Spotify
+  Premium (if it lapses, the app stops working), there is one dev Client ID per
+  developer, and an app can have at most 5 authorized users. Several endpoints were
   removed: `GET /shows` and `GET /episodes` (batch), and per-type save/remove calls,
   which moved to `/me/library`. The show `publisher` field was dropped. Every endpoint
   we use stayed.
 * **Dec 2026** ([changelog](https://developer.spotify.com/personal/documentation/web-api/references/changes/december-2026), [access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)):
-  Development Mode was renamed the **Personal tier**. It still allows the owner plus up
+  Development Mode was renamed the Personal tier. It still allows the owner plus up
   to 5 users added in User Management, and the owner still needs Premium. Batch
   endpoints and the Show `publisher` field are back. Extended Quota became the
   "Business tier" and requires a registered business.
@@ -121,15 +122,15 @@ What it **doesn't** give us:
 * **Redirect URIs** ([docs](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri)): they must be HTTPS, except
   loopback IPs (`http://127.0.0.1:PORT/...`; the name `localhost` is rejected). The
   match must be exact in scheme, host, port, path and trailing slash. Ours is
-  `https://birdserv.tail746162.ts.net:8446/api/spotify/callback`, which is HTTPS via
-  `tailscale serve`, so it's fine.
+  `${ACADEMY_PUBLIC_URL}/api/spotify/callback`, for example
+  `https://your-machine.your-tailnet.ts.net:8446/api/spotify/callback`, which is HTTPS through `tailscale serve`.
 
 ### One-time setup
 
 1. Make sure the Spotify account that will own the app has **Premium**.
 2. Go to <https://developer.spotify.com/dashboard>, log in, and click **Create app**.
    * App name: `Spodify Academy`, with any description.
-   * Redirect URI: `https://birdserv.tail746162.ts.net:8446/api/spotify/callback`. Click **Add**. It must match exactly, with no trailing slash.
+   * Redirect URI: `${ACADEMY_PUBLIC_URL}/api/spotify/callback`, e.g. `https://your-machine.your-tailnet.ts.net:8446/api/spotify/callback`. Click **Add**. It must match exactly, with no trailing slash.
    * APIs used: tick **Web API**.
    * Accept the terms, then **Save**.
 3. Open the app's **Settings**. Copy the **Client ID**, click **View client secret**, and copy the secret.
@@ -138,7 +139,7 @@ What it **doesn't** give us:
    SPOTIFY_CLIENT_ID=...
    SPOTIFY_CLIENT_SECRET=...
    # optional, defaults to {ACADEMY_PUBLIC_URL}/api/spotify/callback
-   SPOTIFY_REDIRECT_URI=https://birdserv.tail746162.ts.net:8446/api/spotify/callback
+   SPOTIFY_REDIRECT_URI=https://your-machine.your-tailnet.ts.net:8446/api/spotify/callback
    ```
    Restart the service.
 5. If anyone other than the app owner will connect, add their name and Spotify email under **User Management** (5 users max).
@@ -156,12 +157,12 @@ deleted and `SpotifyAuthError` is raised, so the UI shows "Connect Spotify" agai
   It needs no key. It uses YouTube's internal player API, so it can break when YouTube
   changes things; upgrade the package if it does. If YouTube flags the IP
   (`RequestBlocked`/`IpBlocked`), we report "YouTube is temporarily blocking caption
-  requests from this server" and fall through to the next source. Residential IPs like
-  birdserv's are rarely blocked; cloud IPs usually are.
+  requests from this server" and fall through to the next source. Residential IPs
+  are rarely blocked; cloud IPs usually are.
 * **Search and metadata:** `yt-dlp` `ytsearchN:` in flat mode, which takes about 1–2 s.
   It returns id, title, channel and duration, but not the upload date. For the date
   check, `video_metadata()` fetches the full info (2–4 s).
-* **YouTube Data API key: not needed.** It would add upload dates to search results,
+* **No YouTube Data API key.** It would add upload dates to search results,
   but costs 100 quota units per search (100 searches a day on the free tier) and can't
   fetch captions for videos you don't own.
 * Measured: search, match and captions for a 2 h episode took about 3–8 s in total.
@@ -178,11 +179,11 @@ deleted and `SpotifyAuthError` is raised, so the UI shows "Connect Spotify" agai
   have several tags. The types are `text/vtt`, `application/x-subrip` (also seen as
   `application/srt`), `application/json` (`{"version","segments":[{startTime,endTime,speaker,body}]}`),
   `text/html` and `text/plain`.
-* Survey of 26 popular feeds (Dec 2026). **With** transcript tags: Acquired (newer
+* Survey of 26 popular feeds (Dec 2026). With transcript tags: Acquired (newer
   episodes, VTT + txt), Lenny's Podcast (Substack VTT), Stuff You Should Know, Behind
   the Bastards and Odd Lots (all iHeart/Omny: VTT + SRT + txt), Darknet Diaries (PRX
   VTT), Dwarkesh, Buzzcast and other Buzzsprout shows (VTT/SRT/JSON/HTML), and Podcasting
-  2.0 (SRT). **Without**: Huberman Lab, Lex Fridman, Freakonomics, Hidden Brain, The Rest
+  2.0 (SRT). Without: Huberman Lab, Lex Fridman, Freakonomics, Hidden Brain, The Rest
   Is History, Science Vs, Radiolab, 99% Invisible, Planet Money, The Daily, Hard Fork,
   My First Million, and Tim Ferriss. Most of those have YouTube captions instead.
 
@@ -196,7 +197,7 @@ deleted and `SpotifyAuthError` is raised, so the UI shows "Connect Spotify" agai
   |---|---|---|---|
   | `base.en` (default) | 145 MB | ~14× realtime | ~8–9 min |
   | `small.en` | 480 MB | ~3× realtime | ~37 min |
-  | `distil-small.en` | 330 MB | ~5× realtime | ~24 min, **dropped half the words**, not usable |
+  | `distil-small.en` | 330 MB | ~5× realtime | ~24 min, dropped half the words, not usable |
 
   End to end, including the download and ffmpeg decode, a 15-minute episode took 137 s
   (6.7× realtime) while other work was running.

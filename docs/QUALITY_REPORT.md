@@ -33,7 +33,7 @@ were reused when three episodes were regenerated. Lex got "Military Strategy"
 because it was generated before "History" existed. That's a defensible choice
 for a current-war episode, so it was left alone.
 
-**Verdict:** the quizzes are good, close to what a careful teacher would write.
+**Verdict:** The quizzes are good, close to what a careful teacher would write.
 Core questions test the episode's actual thesis: the inverted U, sociometer
 theory, LEGO's "harmony, not flywheel", Bakhmut syndrome. Detail questions are
 specific and meaningful, things said once: the 46,000/9,000 vote margins, the
@@ -46,7 +46,7 @@ minimum-wage finding, the right finding pinned on the wrong person.
 
 ## Problems found and what changed
 
-1. **The correct MCQ choice was usually the longest.** This was the main
+1. **The correct MCQ choice was usually the longest.** This was the biggest
    problem. In the first run (prompt v1) the correct choice was the longest in
    85% (Huberman), 67% (Acquired) and 73% (Lex) of MCQs, against 25% by chance;
    it averaged 5–11% longer than the mean choice. A test-wise learner could have
@@ -147,7 +147,7 @@ accuracy. Most other cards come due tomorrow (2026-12-17).
 - Duplicate import of the same video (`youtu.be/…?si=…`) or the same RSS guid returns the same episode and the existing job, with no duplicate.
 - `POST /episodes/{id}/quiz` while a quiz job is running returns that job.
 - Bad links get a 400 with a readable message: "That doesn't look like a YouTube video link."; "Couldn't read that YouTube video: YouTube: This video is unavailable"; "Couldn't read that podcast feed: HTTP 404 fetching …".
-- A video with captions disabled (5 min of rain) fails the job readably: "No transcript found: … captions are disabled for this YouTube video; … local transcription failed (no speech in the audio — is it silent or music only?)".
+- A video with captions disabled (5 min of rain) fails the job with a readable message. It starts "No transcript found:", says captions are disabled for this YouTube video, and says local transcription found no speech in the audio (silent or music only).
   - Before the fix, the whisper fallback for YouTube audio could not work at all. yt-dlp got HTTP 403 because it had no JavaScript runtime. Fixed by adding `yt-dlp-ejs` and enabling node (or deno) as the runtime.
   - A speech-density guard now stops whisper early on music or ambient audio instead of transcribing hours of it.
 - Running out of Claude usage mid-run failed two jobs readably: "Claude CLI error: You've hit your 5-hour limit · resets 3:10pm (UTC)". Re-requesting the quiz after the reset worked.
