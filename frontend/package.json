@@ -1,0 +1,32 @@
+{
+  "name": "spodify-academy-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:mock": "VITE_MOCK=1 vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/icons.mjs",
+    "screenshots": "node scripts/screenshots.mjs",
+    "screenshots:live": "node scripts/screenshots-live.mjs"
+  },
+  "dependencies": {
+    "@fontsource/figtree": "^5.3.1",
+    "@tanstack/react-query": "^5.108.7",
+    "lucide-react": "^1.93.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.6"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "playwright": "^1.66.0",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.6"
+  }
+}

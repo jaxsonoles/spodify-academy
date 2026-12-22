@@ -1,0 +1,34 @@
+[project]
+name = "academy"
+version = "0.1.0"
+description = "Spodify Academy: quizzes and spaced review built from the podcasts you listen to"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "httpx>=0.27",
+    "pydantic>=2.9",
+    "python-dotenv>=1.0",
+    "youtube-transcript-api>=1.0",
+    "yt-dlp>=2025.1.1",
+    "feedparser>=6.0",
+    "pywebpush>=2.0",
+    "fsrs>=5.0",
+    "anthropic>=0.40",
+    "rapidfuzz>=3.9",
+    "faster-whisper>=1.2.1",
+    "yt-dlp-ejs>=0.9.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["academy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
