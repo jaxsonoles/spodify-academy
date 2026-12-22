@@ -13,6 +13,7 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -57,6 +58,15 @@ def create_app() -> FastAPI:
                   redoc_url=None)
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def reject_cross_site_writes(request: Request, call_next):
+        why = cross_site_reason(request)
+        if why:
+            log.warning("blocked cross-site %s %s (%s)", request.method, request.url.path, why)
+            return JSONResponse({"detail": "Cross-site requests are not allowed."}, status_code=403)
+        return await call_next(request)
+
     _add_error_handlers(app)
     app.include_router(api_router)
 
@@ -74,6 +84,50 @@ def create_app() -> FastAPI:
         return FileResponse(file, headers=IMMUTABLE if immutable else NO_CACHE)
 
     return app
+
+
+# CSRF: any web page can make the browser POST here, so state-changing API calls
+# must come from the app's own pages. Sec-Fetch-Site (sent by every current
+# browser) is the main check, since `tailscale serve` may rewrite Host. Older
+# browsers get an Origin check instead. Requests with neither header (curl,
+# tests) aren't from a browser and pass.
+_STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin_of(url: str) -> str | None:
+    """scheme://host[:port] with the default port dropped, lowercased; None if unparseable."""
+    try:
+        parts = urlsplit(url.strip())
+        scheme, host, port = parts.scheme.lower(), (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return None
+    if scheme not in _DEFAULT_PORTS or not host:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host}" + (f":{port}" if port and port != _DEFAULT_PORTS[scheme] else "")
+
+
+def cross_site_reason(request: Request) -> str | None:
+    """Why a request must be rejected as cross-site, or None to let it through."""
+    if request.method not in _STATE_CHANGING:
+        return None
+    path = request.url.path
+    if path != "/api" and not path.startswith("/api/"):
+        return None
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return None if site.strip().lower() in ("same-origin", "none") else f"Sec-Fetch-Site: {site}"
+    origin = request.headers.get("origin")
+    if origin is None:
+        return None
+    allowed = {_origin_of(settings.public_url)}
+    host = request.headers.get("host")
+    if host:
+        allowed.add(_origin_of(f"{request.url.scheme}://{host}"))
+    got = _origin_of(origin)
+    return None if got is not None and got in allowed else f"Origin: {origin}"
 
 
 def _static_file(path: str) -> Path | None:

@@ -1071,3 +1071,46 @@ def test_retakes_and_same_day_replays_leave_fsrs_alone(app_env):
     replay2 = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()["attempt_id"]
     _answer(c, replay2, mcqs[1], right=True)
     assert _card(mcqs[1]["id"])["reps"] == 2
+
+
+def test_cross_site_writes_are_rejected(app_env, monkeypatch):
+    import dataclasses
+
+    from academy import main
+
+    monkeypatch.setattr(main, "settings", dataclasses.replace(main.settings, public_url="https://academy.example.ts.net:8446"))
+    c = app_env.client
+
+    def put(**headers):
+        return c.put("/api/settings", json={}, headers=headers).status_code
+
+    # Sec-Fetch-Site is the main check.
+    assert put(**{"Sec-Fetch-Site": "same-origin"}) == 200
+    assert put(**{"Sec-Fetch-Site": "none"}) == 200  # typed into the address bar / bookmarks
+    assert put(**{"Sec-Fetch-Site": "cross-site"}) == 403
+    assert put(**{"Sec-Fetch-Site": "same-site", "Origin": "https://academy.example.ts.net:8446"}) == 403
+    r = c.post("/api/review/session", json={}, headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403 and r.json() == {"detail": "Cross-site requests are not allowed."}
+    assert c.delete("/api/episodes/1", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+
+    # Without it, Origin must be the public URL or the request's own scheme://host.
+    assert put(Origin="https://academy.example.ts.net:8446") == 200
+    assert put(Origin="https://ACADEMY.example.ts.net:8446") == 200
+    assert put(Origin="http://testserver") == 200
+    assert put(Origin="https://evil.example") == 403
+    assert put(Origin="https://academy.example.ts.net") == 403  # wrong port
+    assert put(Origin="null") == 403
+
+    # No browser headers at all (curl, scripts): allowed. Reads are never blocked.
+    assert put() == 200
+    assert c.get("/api/settings", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200
+    assert c.post("/not-api", headers={"Sec-Fetch-Site": "cross-site"}).status_code != 403
+
+
+def test_origin_normalisation():
+    from academy.main import _origin_of
+
+    assert _origin_of("https://Host.example:443/x") == "https://host.example"
+    assert _origin_of("http://host:8980") == "http://host:8980"
+    assert _origin_of("http://[::1]:8980") == "http://[::1]:8980"
+    assert _origin_of("null") is None and _origin_of("ftp://x") is None
