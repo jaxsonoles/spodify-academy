@@ -91,7 +91,10 @@ def _cache_put(source: str, key: str, t: Transcript) -> None:
 
 
 def _lookup_key(q: EpisodeQuery) -> str:
-    return _hash((q.show_name or "").lower(), q.title.lower(), q.rss_guid, q.youtube_id)
+    # Shows reuse titles ("Listener Q&A"), so the key also carries a per-episode id:
+    # the Spotify id when known, else release date and duration.
+    episode = f"spotify:{q.spotify_id}" if q.spotify_id else f"{q.release_date or ''}|{q.duration_s or ''}"
+    return _hash((q.show_name or "").lower(), q.title.lower(), q.rss_guid, q.youtube_id, episode)
 
 
 def _lookup_get(q: EpisodeQuery) -> Transcript | None:

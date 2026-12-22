@@ -75,6 +75,7 @@ class EpisodeQuery:
     rss_feed_url: str | None = None
     rss_guid: str | None = None
     audio_url: str | None = None
+    spotify_id: str | None = None  # keeps same-titled episodes of one show apart in the lookup cache
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

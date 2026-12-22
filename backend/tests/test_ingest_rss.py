@@ -200,3 +200,27 @@ def test_whisper_used_last_with_rss_audio(iso, monkeypatch):
     monkeypatch.setattr(tr.whisper, "transcribe", fake_transcribe)
     t = tr.find_transcript(EpisodeQuery(title="Episode 11: Caffeine", show_name="Test Show", duration_s=3600))
     assert t.source == "whisper" and seen["audio"] == "https://cdn/ep11.mp3"
+
+
+def test_lookup_cache_keeps_same_titled_episodes_apart(iso, monkeypatch):
+    # Two "Listener Q&A" episodes of one show must not share a cached transcript.
+    videos = {"Q&A one": "aaaaaaaaaaa", "Q&A two": "bbbbbbbbbbb"}
+    current = {}
+    monkeypatch.setattr(
+        tr.youtube, "search_videos",
+        lambda q, limit=5: [{"id": current["id"], "title": "Listener Q&A | Test Show", "channel": "Test Show",
+                             "duration_s": 3600}],
+    )
+    q1 = EpisodeQuery(title="Listener Q&A", show_name="Test Show", duration_s=3600, spotify_id="sp1")
+    q2 = EpisodeQuery(title="Listener Q&A", show_name="Test Show", duration_s=3600, spotify_id="sp2")
+    current["id"] = videos["Q&A one"]
+    assert tr.find_transcript(q1).meta["youtube_id"] == "aaaaaaaaaaa"
+    current["id"] = videos["Q&A two"]
+    assert tr.find_transcript(q2).meta["youtube_id"] == "bbbbbbbbbbb"
+    assert tr.find_transcript(q1).meta["youtube_id"] == "aaaaaaaaaaa"  # each keeps its own cache entry
+
+    # Without a Spotify id, release date and duration tell them apart.
+    a = EpisodeQuery(title="Listener Q&A", show_name="Test Show", duration_s=3600, release_date="2026-01-01")
+    b = EpisodeQuery(title="Listener Q&A", show_name="Test Show", duration_s=3600, release_date="2026-02-01")
+    assert tr._lookup_key(a) != tr._lookup_key(b)
+    assert tr._lookup_key(a) == tr._lookup_key(EpisodeQuery(**a.to_dict()))

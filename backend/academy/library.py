@@ -76,6 +76,7 @@ def episode_query(row: sqlite3.Row):
         rss_feed_url=row["rss_feed_url"],
         rss_guid=row["rss_guid"],
         audio_url=row["audio_url"],
+        spotify_id=row["spotify_id"],
     )
 
 
