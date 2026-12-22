@@ -1146,3 +1146,20 @@ def test_open_attempt_drops_questions_deleted_mid_session(app_env):
     assert c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": q1, "score": 1}).status_code == 400
     done = c.post(f"/api/attempts/{aid}/finish").json()
     assert (done["correct"], done["total"], done["score_pct"]) == (1, 1, 100.0)
+
+
+def test_settings_never_return_the_api_key(app_env, monkeypatch):
+    import dataclasses
+
+    from academy.ai import provider
+
+    monkeypatch.setattr(provider, "settings", dataclasses.replace(provider.settings, anthropic_api_key=""))
+    c = app_env.client
+    secret = "sk-ant-test-0123456789abcdef"
+    put = c.put("/api/settings", json={"anthropic_api_key": f"  {secret}  "})
+    got = c.get("/api/settings")
+    for r in (put, got):
+        assert r.status_code == 200 and secret not in r.text
+        assert r.json()["anthropic_api_key_set"] is True and "anthropic_api_key" not in r.json()
+    cleared = c.put("/api/settings", json={"anthropic_api_key": ""}).json()
+    assert cleared["anthropic_api_key_set"] is False
