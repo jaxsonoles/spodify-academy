@@ -207,10 +207,10 @@ def test_full_learning_flow(app_env):
     summary = c.get(f"/api/episodes/{episode['id']}").json()
     assert summary["last_score"] == 62.5 and summary["grade"] == "D"
 
-    # Nothing is due yet; move every card into the past and review.
+    # Nothing is due yet; move every card (and its last review) into the past and review.
     assert c.post("/api/review/session", json={}).status_code == 404
     with tx() as conn:
-        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z'")
+        conn.execute("UPDATE cards SET due_at = '2020-01-01T00:00:00Z', last_review_at = '2019-12-30T00:00:00Z'")
     rs = c.get("/api/review/summary").json()
     assert rs["due_count"] == 4 and rs["due_by_subject"][0]["due"] == 4 and rs["new_cards"] == 0
     session = c.post("/api/review/session", json={"limit": 10}).json()
@@ -1034,3 +1034,40 @@ def test_blank_subject_names_rejected_with_400(app_env):
     assert c.patch(f"/api/episodes/{ep['id']}", json={"subject_name": "   "}).status_code == 400
     assert c.patch(f"/api/episodes/{ep['id']}", json={"subject_name": ""}).status_code == 400
     assert c.patch(f"/api/episodes/{ep['id']}", json={"subject_name": "  ", "subject_id": s["id"]}).status_code == 400
+
+
+def test_retakes_and_same_day_replays_leave_fsrs_alone(app_env):
+    c = app_env.client
+    quiz = _quiz_for_new_video(c)
+    start = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()
+    aid, qs = start["attempt_id"], start["questions"]
+    mcqs = [q for q in qs if q["type"] == "mcq"]
+    short = next(q for q in qs if q["type"] == "short")
+    _answer(c, aid, mcqs[0], right=False)
+    _answer(c, aid, mcqs[1], right=True)
+    _answer(c, aid, short)
+    c.post(f"/api/attempts/{aid}/self-grade", json={"question_id": short["id"], "score": 0})
+    c.post(f"/api/attempts/{aid}/finish")
+    cards = {q["id"]: _card(q["id"]) for q in (mcqs[0], mcqs[1], short)}
+    assert all(card["reps"] == 1 for card in cards.values())   # the first quiz is a review
+
+    # "Retake missed": practice only, even for an MCQ or a self-graded short answer.
+    retake = c.post(f"/api/quizzes/{quiz['id']}/attempts", json={"only_missed_from": aid}).json()
+    assert {q["id"] for q in retake["questions"]} >= {mcqs[0]["id"], short["id"]}
+    assert _answer(c, retake["attempt_id"], mcqs[0], right=True)["correct"] is True
+    _answer(c, retake["attempt_id"], short)
+    c.post(f"/api/attempts/{retake['attempt_id']}/self-grade", json={"question_id": short["id"], "score": 1})
+    assert _card(mcqs[0]["id"]) == cards[mcqs[0]["id"]]
+    assert _card(short["id"]) == cards[short["id"]]
+
+    # Replaying the whole quiz the same day doesn't review the cards again.
+    replay = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()["attempt_id"]
+    _answer(c, replay, mcqs[1], right=True)
+    assert _card(mcqs[1]["id"]) == cards[mcqs[1]["id"]]
+
+    # A card last reviewed on an earlier day is reviewed again.
+    with tx() as conn:
+        conn.execute("UPDATE cards SET last_review_at = '2020-01-01T12:00:00Z' WHERE question_id = ?", (mcqs[1]["id"],))
+    replay2 = c.post(f"/api/quizzes/{quiz['id']}/attempts").json()["attempt_id"]
+    _answer(c, replay2, mcqs[1], right=True)
+    assert _card(mcqs[1]["id"])["reps"] == 2

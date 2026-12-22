@@ -188,7 +188,7 @@ interface Job {
   ```
 - `GET /api/attempts/{id}` → same shape as finish.
 
-Answering any question (episode quiz or review) updates that question's FSRS card.
+The first answer to a question in an episode quiz or review session updates that question's FSRS card, unless the card was already reviewed that day (user's timezone). Answers in a "Retake missed" attempt (`only_missed_from`) are practice only and never touch FSRS.
 
 ## Review (spaced repetition)
 

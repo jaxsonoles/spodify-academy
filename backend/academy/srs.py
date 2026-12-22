@@ -4,8 +4,10 @@ Choices worth knowing:
 - desired_retention 0.9, intervals capped at 365 days.
 - No same-day learning or relearning steps. Cards are born in an episode quiz
   and reviewed in daily sessions, so every interval is in days. Same-day
-  practice of a miss is the end-of-session re-ask, which never touches FSRS
-  (only the first answer to a question in an attempt is a review).
+  practice never touches FSRS: not the end-of-session re-ask (only the first
+  answer to a question in an attempt is a review), not a "Retake missed"
+  attempt, and not a replay of a card already reviewed that local day
+  (api/quizzes.py `_is_fsrs_review`).
 - Answers map to ratings with confidence. A miss is always "Again"; a half
   answer or a correct guess is "Hard" (a passing grade, but a weak memory).
   "Easy" only for a fully correct, confident free-recall answer: recognising

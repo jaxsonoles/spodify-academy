@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import srs
+from .. import grades, srs
 from ..db import loads, now_iso, tx
 from ..library import NotFound
 from .views import (
@@ -90,10 +90,26 @@ class AnswerRequest(BaseModel):
     time_ms: int = Field(default=0, ge=0)
 
 
+def _is_fsrs_review(conn, attempt, question_id: int) -> bool:
+    """Whether a first answer in this attempt should update the question's FSRS card.
+
+    Not for "Retake missed" attempts, and not when the card was already reviewed
+    today (in the user's timezone): same-day practice would inflate stability.
+    """
+    if attempt["only_missed_from"] is not None:
+        return False
+    row = conn.execute("SELECT last_review_at FROM cards WHERE question_id = ?", (question_id,)).fetchone()
+    if row is None or not row["last_review_at"]:
+        return True
+    tz = grades.user_tz()
+    return grades.local_date(row["last_review_at"], tz) != grades.today(tz)
+
+
 @router.post("/attempts/{attempt_id}/answer")
 def answer(attempt_id: int, body: AnswerRequest) -> dict:
     """Grade an answer. The first answer to a question in an attempt is the one that
-    counts (score + FSRS). A second call after a score is recorded is an end-of-session
+    counts toward the score; it also updates FSRS unless `_is_fsrs_review` says it is
+    same-day practice. A second call after a score is recorded is an end-of-session
     re-ask: it gets feedback and is stored beside the first, but changes nothing (`repeat: true`).
     A repeat submission while a short answer still has `score IS NULL` updates the pending
     first-pass row in place instead."""
@@ -131,7 +147,7 @@ def answer(attempt_id: int, body: AnswerRequest) -> dict:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (attempt_id, q["id"], str(body.response), score, body.confidence, body.time_ms, now_iso()),
             )
-        if score is not None:
+        if score is not None and _is_fsrs_review(conn, attempt, q["id"]):
             srs.record_review(conn, q["id"], score, body.confidence, qtype=q["type"])
         return {**feedback(q, score), "repeat": False}
 
@@ -191,7 +207,8 @@ def self_grade(attempt_id: int, body: SelfGradeRequest) -> dict:
             raise HTTPException(409, "This attempt is already finished.")
         if row["score"] is None:
             cur = conn.execute("UPDATE answers SET score = ? WHERE id = ? AND score IS NULL", (score, row["id"]))
-            if cur.rowcount == 1:  # first grade schedules the card at most once
+            # The first grade schedules the card at most once.
+            if cur.rowcount == 1 and _is_fsrs_review(conn, attempt, body.question_id):
                 srs.record_review(conn, body.question_id, score, row["confidence"], qtype="short")
         else:
             conn.execute("UPDATE answers SET score = ? WHERE id = ?", (score, row["id"]))
