@@ -1,12 +1,13 @@
 """RSS feed parsing, episode matching, and the find_transcript lookup order (network mocked)."""
 
+import time
 import types
 
 import pytest
 
 import academy.transcripts as tr
 from academy import podcasts
-from academy.transcripts import EpisodeQuery, Segment, TranscriptNotFound
+from academy.transcripts import EpisodeQuery, Segment, TranscriptNotFound, matching
 from academy.transcripts.captions import CaptionsUnavailable
 
 FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -254,3 +255,14 @@ def test_feed_cache_is_a_small_lru_without_expired_entries(monkeypatch):
     clock[0] += podcasts.FEED_CACHE_TTL_S + 1
     podcasts.feed_info("https://feed/later")
     assert list(podcasts._feed_cache) == ["https://feed/later"]
+
+
+def test_hostile_feed_text_is_read_in_linear_time():
+    started = time.monotonic()
+    _, items = podcasts.parse_feed(
+        b"<rss><channel><title>S</title><item><guid>g</guid><title>" + b"(" * 300_000
+        + b"</title><description>Notes " + b"&lt;" * 300_000 + b"</description></item></channel></rss>"
+    )
+    assert items[0]["description"].startswith("Notes <")
+    matching.search_title(items[0]["title"])
+    assert time.monotonic() - started < 3

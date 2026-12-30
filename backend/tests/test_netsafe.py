@@ -257,3 +257,35 @@ def test_check_peer():
     for addr in [("127.0.0.1", 80), ("::1", 80, 0, 0), ("fe80::1%eth0", 80, 0, 2), ("100.100.1.1", 80), None]:
         with pytest.raises(netsafe.UnsafeURLError):
             netsafe.check_peer(addr)
+
+
+@pytest.mark.parametrize("part", ["headers", "body"])
+def test_a_dripping_server_is_cut_off(monkeypatch, part):
+    """Every read timeout restarts with each byte, so only a limit on the whole request ends this."""
+    import socket
+    import threading
+    import time
+
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\n" + (b"\r\n" if part == "body" else b"X-Slow: "))
+            try:
+                for _ in range(200):
+                    conn.sendall(b"x")
+                    time.sleep(0.05)
+            except OSError:
+                pass
+
+    threading.Thread(target=drip, daemon=True).start()
+    monkeypatch.setattr(netsafe, "resolve_host", lambda host, port: [PUBLIC_IP])
+    monkeypatch.setattr(netsafe, "_is_blocked_ip", lambda ip: False)
+    started = time.monotonic()
+    with pytest.raises(httpx.TimeoutException):
+        with netsafe.safe_stream(f"http://127.0.0.1:{listener.getsockname()[1]}/", max_seconds=0.5) as r:
+            r.read()
+    assert time.monotonic() - started < 3
+    listener.close()

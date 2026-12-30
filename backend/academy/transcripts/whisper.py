@@ -43,6 +43,7 @@ SAMPLE_RATE = 16000
 MAX_AUDIO_BYTES = 800_000_000
 MAX_YT_AUDIO_BYTES = 600_000_000
 MAX_AUDIO_DURATION_S = 5 * 3600
+MAX_DOWNLOAD_S = 30 * 60
 _model = None
 _model_name: str | None = None
 _transcribe_lock = threading.RLock()
@@ -92,6 +93,7 @@ def _download_url(url: str, dest: Path, progress: Callable[[str], None]) -> None
                 url,
                 timeout=httpx.Timeout(60.0, connect=15.0),
                 headers={"User-Agent": "SpodifyAcademy/0.1"},
+                max_seconds=MAX_DOWNLOAD_S,
             ) as r:
                 r.raise_for_status()
                 total = int(r.headers.get("content-length") or 0)

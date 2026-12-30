@@ -1163,3 +1163,26 @@ def test_settings_never_return_the_api_key(app_env, monkeypatch):
         assert r.json()["anthropic_api_key_set"] is True and "anthropic_api_key" not in r.json()
     cleared = c.put("/api/settings", json={"anthropic_api_key": ""}).json()
     assert cleared["anthropic_api_key_set"] is False
+
+
+def test_a_foreign_host_name_gets_nothing(app_env, monkeypatch):
+    """DNS rebinding: a site can point its own name at this server. The browser then sends
+    Sec-Fetch-Site: same-origin and lets the page read answers; only Host gives it away."""
+    import dataclasses
+
+    from academy import main
+
+    monkeypatch.setattr(main, "settings", dataclasses.replace(main.settings, public_url="https://academy.example.org"))
+    c = app_env.client
+
+    def status(host):
+        headers = {"Host": host, "Sec-Fetch-Site": "same-origin"}
+        read = c.get("/api/settings", headers=headers).status_code
+        assert c.put("/api/settings", json={}, headers=headers).status_code == read
+        return read
+
+    for host in ("evil.example", "evil.example:8980", "127.0.0.1.evil.example", "evilts.net", "evil.example.", ""):
+        assert status(host) == 403, host
+    for host in ("127.0.0.1:8980", "localhost:5173", "[::1]:8980", "100.101.102.103:8980", "server",
+                 "server.tail1234.ts.net:8446", "server.local", "academy.example.org"):
+        assert status(host) == 200, host

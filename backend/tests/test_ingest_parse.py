@@ -1,5 +1,9 @@
 """Caption cleaning, overlap dedupe, transcript file formats, timestamped output."""
 
+import time
+
+import pytest
+
 from academy.transcripts import Segment, Transcript
 from academy.transcripts.parse import (
     clean_caption_text,
@@ -155,3 +159,27 @@ def test_transcript_roundtrip():
     t = Transcript("rss", "en", [Segment(1.234, "a")], {"x": 1})
     t2 = Transcript.from_dict(t.to_dict())
     assert t2.segments[0].text == "a" and t2.meta == {"x": 1} and t2.source == "rss"
+
+
+@pytest.mark.parametrize(
+    ("raw", "mime"),
+    [
+        ("<a" * 150_000, "text/plain"),
+        ("<p" * 150_000, "text/html"),
+        ("<script>" * 40_000, "text/html"),
+        ("<script" * 40_000, "text/html"),
+        ("0:01 --> 0:02\n" + "<v." * 100_000 + ">", "text/vtt"),
+        ("1" * 300_000, "text/vtt"),
+    ],
+    ids=["tag", "block-tag", "script", "open-script", "voice-tag", "digits"],
+)
+def test_hostile_transcripts_parse_in_linear_time(raw, mime):
+    """A regex that rescans to the end at every "<" froze the whole server for days on a 20 MB file."""
+    started = time.monotonic()
+    parse_transcript_file(raw, mime)
+    assert time.monotonic() - started < 3
+
+
+def test_html_script_blocks_are_dropped_and_text_after_them_kept():
+    html_doc = "<style>p{}</style><p>One.</p><SCRIPT src='x'>if (a<b) {}</script ><p>Two &lt; three.</p>"
+    assert [s.text for s in parse_transcript_file(html_doc, "text/html")] == ["One.", "Two < three."]

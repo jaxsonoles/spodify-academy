@@ -6,6 +6,8 @@ Cross-site writes are refused: a `POST`/`PUT`/`PATCH`/`DELETE` under `/api` gets
 `Sec-Fetch-Site` is present and not `same-origin` or `none`, or, without that header, when `Origin` is
 present and is neither `ACADEMY_PUBLIC_URL`'s origin nor the request's own `scheme://host`. Requests
 with neither header (curl, scripts) pass.
+Any request under `/api` gets `403` when its `Host` is not an IP address, `localhost` or another name
+without a dot, a `.local` or `.ts.net` name, or `ACADEMY_PUBLIC_URL`'s host (this stops DNS rebinding).
 Timestamps are ISO-8601 UTC strings. Durations are seconds unless named `_ms`.
 
 ## Shared types (TypeScript notation)

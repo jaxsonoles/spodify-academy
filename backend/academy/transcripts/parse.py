@@ -26,11 +26,21 @@ _SPEAKER_ARROWS = re.compile(r"(^|\s)>>+\s*")
 _WS = re.compile(r"\s+")
 
 
+def sub_tags(pattern: re.Pattern, repl: str, text: str) -> str:
+    """`pattern.sub` for patterns that end in ">", looking no further than the last one.
+
+    Transcripts and feeds come from strangers. Without this, each unclosed "<a" rescans
+    the rest of the text, and one 20 MB file of them freezes the server for days.
+    """
+    end = text.rfind(">") + 1
+    return pattern.sub(repl, text[:end]) + text[end:]
+
+
 def clean_caption_text(text: str) -> str:
     """Strip markup, non-speech annotations and HTML entities from one caption cue."""
     if not text:
         return ""
-    text = _TAG.sub(" ", text)
+    text = sub_tags(_TAG, " ", text)
     # Entities may be double-encoded (&amp;#39;) in some caption tracks.
     for _ in range(2):
         text = html.unescape(text)
@@ -109,9 +119,9 @@ def format_timestamp(seconds: float) -> str:
 # File formats
 
 _CUE_TIME = re.compile(
-    r"(?P<start>(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d+)?)\s*-->\s*(?P<end>(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d+)?)"
+    r"(?P<start>(?:\d{1,3}:)?\d{1,2}:\d{2}(?:[.,]\d+)?)\s*-->\s*(?P<end>(?:\d{1,3}:)?\d{1,2}:\d{2}(?:[.,]\d+)?)"
 )
-_VTT_VOICE = re.compile(r"<v(?:\.[^\s>]*)?\s+([^>]*)>")
+_VTT_VOICE = re.compile(r"<v(?:\.[^\s<>]*)?\s+([^>]*)>")
 
 
 def _parse_cues(raw: str) -> list[Segment]:
@@ -124,7 +134,7 @@ def _parse_cues(raw: str) -> list[Segment]:
             m = _CUE_TIME.search(line)
             if m:
                 body = " ".join(lines[i + 1 :])
-                body = _VTT_VOICE.sub("", body)  # drop <v Speaker> voice tags, keep the words
+                body = sub_tags(_VTT_VOICE, "", body)  # drop <v Speaker> voice tags, keep the words
                 text = clean_caption_text(body)
                 if text:
                     segments.append(Segment(start=parse_timestamp(m.group("start")), text=text))
@@ -162,7 +172,11 @@ def parse_json_transcript(raw: str | dict) -> list[Segment]:
 
 
 _BLOCK_TAGS = re.compile(r"</?(?:p|br|div|li|h\d|tr|section|article)[^>]*>", re.IGNORECASE)
-_SCRIPT = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+# Like a browser, an unclosed block runs to the end of the page. That also means a match never
+# fails after a long scan, so a page full of "<script>" takes linear time.
+_SCRIPT = re.compile(
+    r"<(script|style)\b[^>]*(?:>.*?(?:</\1\s*>?|\Z)|\Z)", re.IGNORECASE | re.DOTALL
+)
 # "00:12:34", "[12:34]", "(1:02:03)" at the start of a paragraph, common in HTML/text transcripts
 _LEADING_TS = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-\u2013\u2014:]?\s*")
 
@@ -171,8 +185,8 @@ def parse_text_transcript(raw: str, is_html: bool = False) -> list[Segment]:
     """Plain text or HTML. Uses leading paragraph timestamps when present, else start=0."""
     if is_html:
         raw = _SCRIPT.sub(" ", raw)
-        raw = _BLOCK_TAGS.sub("\n", raw)
-        raw = _TAG.sub(" ", raw)
+        raw = sub_tags(_BLOCK_TAGS, "\n", raw)
+        raw = sub_tags(_TAG, " ", raw)
         raw = html.unescape(raw)
     segs: list[Segment] = []
     last = 0.0

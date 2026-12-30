@@ -17,6 +17,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import socket
+import threading
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 import httpx
 
 MAX_REDIRECTS = 5
+MAX_SECONDS = 300.0  # one whole fetch, redirects and body included
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
@@ -142,6 +144,28 @@ def _check_response_peer(resp: httpx.Response) -> None:
 
 
 @contextmanager
+def _deadline(client: httpx.Client, seconds: float) -> Iterator[None]:
+    """Close `client` after `seconds`, which ends whatever read it is waiting in."""
+    expired = threading.Event()
+
+    def expire() -> None:
+        expired.set()
+        client.close()
+
+    timer = threading.Timer(seconds, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except (httpx.HTTPError, RuntimeError) as e:  # RuntimeError: the next hop on a closed client
+        if expired.is_set():
+            raise httpx.ReadTimeout(f"took longer than {seconds:.0f} s") from e
+        raise
+    finally:
+        timer.cancel()
+
+
+@contextmanager
 def safe_stream(
     url: str,
     *,
@@ -151,14 +175,19 @@ def safe_stream(
     max_redirects: int = MAX_REDIRECTS,
     https_only: bool = False,
     transport: httpx.BaseTransport | None = None,
+    max_seconds: float = MAX_SECONDS,
 ) -> Iterator[httpx.Response]:
     """Stream an HTTP GET while validating the initial URL, every redirect hop, and the
-    address each connection actually reached."""
+    address each connection actually reached.
+
+    `timeout` bounds each read, so a server sending a byte now and then would hold the job
+    thread for good. `max_seconds` bounds the whole fetch: past it the connection is closed
+    and httpx.ReadTimeout raised."""
     current = validate_url(url, https_only=https_only)
     # trust_env=False: through an HTTP(S)_PROXY the peer would be the proxy, which the check rejects.
     with httpx.Client(
         timeout=timeout, follow_redirects=False, headers=headers, transport=transport, trust_env=False
-    ) as client:
+    ) as client, _deadline(client, max_seconds):
         for hop in range(max_redirects + 1):
             req_params = params if hop == 0 else None
             with client.stream(
