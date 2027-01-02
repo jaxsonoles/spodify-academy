@@ -49,7 +49,7 @@ def callback(code: str | None = None, state: str | None = None, error: str | Non
         set_setting(STATE_KEY, None)
 
     if error or not code or not state_ok:
-        log.warning("spotify callback rejected (error=%s, state ok=%s)", error, state_ok)
+        log.warning("spotify callback rejected (error=%r, state ok=%s)", error, state_ok)
         return RedirectResponse("/?spotify=error", status_code=302)
 
     try:
