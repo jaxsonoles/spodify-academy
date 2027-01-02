@@ -18,12 +18,14 @@ from rapidfuzz import fuzz
 
 from . import netsafe
 from .transcripts.matching import normalize_title, rss_rank_key, score_rss_item
+from .transcripts.parse import sub_tags
 
 log = logging.getLogger(__name__)
 
 ITUNES_SEARCH = "https://itunes.apple.com/search"
 USER_AGENT = "SpodifyAcademy/0.1 (personal podcast study app; +https://github.com/)"
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+MAX_TITLE_CHARS = 500  # titles go through fuzzy matching, which is slow on a huge one
 MAX_FEED_BYTES = 60_000_000  # some feeds (Tim Ferriss) are ~30 MB
 FEED_CACHE_TTL_S = 600
 FEED_CACHE_MAX = 8  # parsed feeds can be tens of MB; keep only the most recently used few
@@ -181,7 +183,7 @@ def _strip_html(s: str | None) -> str | None:
         return s
     import html as _html
 
-    return re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+    return re.sub(r"\s+", " ", _html.unescape(sub_tags(re.compile(r"<[^>]+>"), " ", s))).strip()
 
 
 def _findall_podcast(item: ET.Element, tag: str) -> list[ET.Element]:
@@ -204,7 +206,7 @@ def parse_feed(xml_bytes: bytes) -> tuple[dict, list[dict]]:
     ch_img = ch_image.get("href") if ch_image is not None else _text(channel.find("image/url"))
     ch_lang = _text(channel.find("language"))
     info = {
-        "title": _text(channel.find("title")) or "",
+        "title": (_text(channel.find("title")) or "")[:MAX_TITLE_CHARS],
         "publisher": _text(channel.find("itunes:author", NS)) or "",
         "image_url": ch_img,
         "language": ch_lang,
@@ -228,7 +230,7 @@ def parse_feed(xml_bytes: bytes) -> tuple[dict, list[dict]]:
         items.append(
             {
                 "guid": guid,
-                "title": _text(it.find("title")) or "",
+                "title": (_text(it.find("title")) or "")[:MAX_TITLE_CHARS],
                 "description": _strip_html(desc),
                 "release_date": _parse_date(_text(it.find("pubDate"))),
                 "duration_s": parse_duration(_text(it.find("itunes:duration", NS))),

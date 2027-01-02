@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -61,6 +62,10 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def reject_cross_site_writes(request: Request, call_next):
+        if _is_api(request.url.path) and not is_own_host(request.headers.get("host", "")):
+            log.warning("blocked %s %s for an unknown host name", request.method, request.url.path)
+            return JSONResponse({"detail": "Unknown host name. Set ACADEMY_PUBLIC_URL to the address you use."},
+                                status_code=403)
         why = cross_site_reason(request)
         if why:
             log.warning("blocked cross-site %s %s (%s)", request.method, request.url.path, why)
@@ -109,12 +114,34 @@ def _origin_of(url: str) -> str | None:
     return f"{scheme}://{host}" + (f":{port}" if port and port != _DEFAULT_PORTS[scheme] else "")
 
 
+def _is_api(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/")
+
+
+def is_own_host(host: str) -> bool:
+    """Whether a Host header names this server.
+
+    DNS rebinding: a site can point its own name at this machine, and its pages then count
+    as same-origin and can read every answer. It can't do that with an IP address, a name
+    without a dot, .local or Tailscale's ts.net, so only those and ACADEMY_PUBLIC_URL pass.
+    """
+    try:
+        name = urlsplit(f"//{host}").hostname or ""
+        public = urlsplit(settings.public_url).hostname
+    except ValueError:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return bool(name) and ("." not in name or name.endswith((".ts.net", ".local")) or name == public)
+
+
 def cross_site_reason(request: Request) -> str | None:
     """Why a request must be rejected as cross-site, or None to let it through."""
     if request.method not in _STATE_CHANGING:
         return None
-    path = request.url.path
-    if path != "/api" and not path.startswith("/api/"):
+    if not _is_api(request.url.path):
         return None
     site = request.headers.get("sec-fetch-site")
     if site is not None:
